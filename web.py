@@ -1,33 +1,35 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Interface web du pipeline bitmap2vector2gcode (Starlette + uvicorn).
+Interface web d'img2svg2gcode : la toile à nœuds (Starlette + uvicorn).
 
 Lancement :
 
-    uv run web.py                           # http://127.0.0.1:8765
-    uv run web.py --port 9000 --dossier-travaux ~/travaux
+    uv run web.py                                   # http://127.0.0.1:8765
+    uv run web.py --hote <ip tailscale> --port 8765 --donnees ~/donnees
 
-Le serveur n'écoute que sur 127.0.0.1 par défaut : pour y accéder depuis
-le tailnet, l'exposer avec `tailscale serve` (voir le README).
+Les données (toiles et bibliothèque d'images) sont rangées par défaut dans
+`~/.local/share/img2svg2gcode` (voir `moteur/donnees.py`).
 
-Chaque image envoyée crée un *travail* : un dossier (dans `travaux/` par
-défaut) qui contient l'image d'entrée, l'état, les paramètres, le journal
-et les sous-dossiers produits par le pipeline (`1-cmyk` … `8-preview` en
-mode CMJN, `1-couleurs` … `8-preview` en mode couleurs). Le mode est choisi
-à la création du travail.
+Les calculs passent par une file d'attente et sont exécutés un par un (un
+nœud occupe déjà tous les cœurs). Chaque nœud tourne dans son propre
+processus (`cli.py noeud`), dans son groupe de processus : on peut l'annuler
+proprement, et un plantage ne fait pas tomber le serveur.
 
-Les calculs passent par une file d'attente et sont exécutés un par un
-(le pipeline occupe déjà tous les cœurs), chacun dans un processus séparé
-qui lance `cli.py` avec un fichier de config : même code que la ligne de
-commande, et un plantage du calcul ne fait pas tomber le serveur.
+Sécurité : le serveur n'accepte que les connexions du tailnet (et de la
+machine elle-même s'il écoute en local), et toute requête qui modifie
+quelque chose doit porter l'en-tête `X-Atelier: 1`, qu'une page d'un autre
+site ne peut pas envoyer. La commande G'MIC libre permet d'exécuter
+n'importe quoi sur la machine : ne jamais exposer ce serveur hors du tailnet.
 """
 
 import argparse
 import asyncio
 import contextlib
+import gzip
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import re
@@ -40,7 +42,7 @@ import urllib.parse
 import zipfile
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
@@ -48,117 +50,37 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-try:
-    from . import cli  # contexte package (pdoc)
-except ImportError:
-    import cli         # exécution directe (uv run)
+from moteur import execution, registre
+from moteur import toile as mt
+from moteur.donnees import ConflitRevision, Donnees
+from moteur.resultats import Resultats
 
 RACINE = Path(__file__).resolve().parent
+DOSSIER_WEB = RACINE / "web"
 
-# Modes et étapes du pipeline : (sous-commande de cli.py, dossier produit, libellé)
-MODES = cli.MODES
-MODE_DEFAUT = "cmjn"  # aussi celui des travaux créés avant l'arrivée des modes
-ETAPES_PAR_MODE = cli.PIPELINES
-ETAPES = ETAPES_PAR_MODE["cmjn"]
-COMMANDES = {"tout"} | {commande for etapes in ETAPES_PAR_MODE.values() for commande, _, _ in etapes}
-DOSSIERS_ETAPES = list(dict.fromkeys(dossier for etapes in ETAPES_PAR_MODE.values() for _, dossier, _ in etapes))
-# Sous-commandes de cli.py qui ont besoin de l'image d'entrée (-e)
-COMMANDES_AVEC_ENTREE = {"tout", "normaliser", "separer"}
-COULEURS_MAX = 12  # palette imposée du mode couleurs
-
-
-def _parametres_redim_gcode_apercu(nettoyage_min):
-    """Paramètres des 3 dernières étapes, communes aux deux modes."""
-    return [
-        {"cle": "redimensionner_facteur_echelle", "etape": "redimensionner", "libelle": "facteur d'échelle (mm par pixel)", "type": "reel", "min": 0.001, "max": 100, "pas": 0.001},
-        {"cle": "redimensionner_taille_nettoyage", "etape": "redimensionner", "libelle": "longueur min des traits (mm)", "type": "reel", "min": nettoyage_min, "max": 50, "pas": 0.1},
-        {"cle": "redimensionner_taille_approximation", "etape": "redimensionner", "libelle": "longueur des segments d'approximation des courbes (mm)", "type": "reel", "min": 0.01, "max": 2, "pas": 0.01},
-        {"cle": "gcode_hauteur_deplacement", "etape": "gcode", "libelle": "hauteur de déplacement à vide (mm)", "type": "reel", "min": 1, "max": 15, "pas": 1},
-        {"cle": "gcode_hauteur_ecriture", "etape": "gcode", "libelle": "hauteur d'écriture (mm)", "type": "reel", "min": -10, "max": 0, "pas": 0.1},
-        {"cle": "gcode_inverser_y", "etape": "gcode", "libelle": "inverser l'axe Y (origine en bas à gauche, convention CNC)", "type": "booleen"},
-        {"cle": "previsualiser_dpi", "etape": "previsualiser", "libelle": "résolution (dpi)", "type": "entier", "min": 50, "max": 600, "pas": 10},
-        {"cle": "previsualiser_marge_mm", "etape": "previsualiser", "libelle": "marge (mm)", "type": "reel", "min": 0, "max": 50, "pas": 1},
-        {"cle": "previsualiser_epaisseur_trait_mm", "etape": "previsualiser", "libelle": "largeur du trait du stylo (mm)", "type": "reel", "min": 0.05, "max": 3, "pas": 0.05},
-        {"cle": "previsualiser_afficher_deplacements", "etape": "previsualiser", "libelle": "afficher les déplacements à vide", "type": "booleen"},
-    ]
-
-
-# Paramètres réglables de chaque mode : mêmes bornes que les curseurs de la
-# GUI, valeurs par défaut reprises de cli.DEFAUTS / cli.DEFAUTS_COULEURS.
-# "etape" = sous-commande qui s'en sert.
-def _parametres_normaliser(libelle_amplitude="amplitude"):
-    """Paramètres de la normalisation locale, la même dans les deux modes."""
-    return [
-        {"cle": "norm_amplitude", "etape": "normaliser", "libelle": libelle_amplitude, "type": "reel", "min": 0, "max": 60, "pas": 0.01},
-        {"cle": "norm_rayon", "etape": "normaliser", "libelle": "rayon", "type": "entier", "min": 1, "max": 64, "pas": 1},
-        {"cle": "norm_lissage", "etape": "normaliser", "libelle": "lissage moyen", "type": "reel", "min": 0, "max": 60, "pas": 0.01},
-    ]
-
-
-PARAMETRES_PAR_MODE = {
-    "cmjn": [
-        *_parametres_normaliser(),
-        {"cle": "decouper_nombre", "etape": "decouper", "libelle": "nombre d'images par couleur", "type": "entier", "min": 2, "max": 10, "pas": 1},
-        {"cle": "graver_rayon", "etape": "graver", "libelle": "épaisseur des traits", "type": "reel", "min": 0, "max": 2, "pas": 0.01},
-        *_parametres_redim_gcode_apercu(nettoyage_min=1),
-    ],
-    "couleurs": [
-        {"cle": "couleurs_palette", "etape": "separer", "libelle": "palette", "type": "palette", "max": COULEURS_MAX},
-        {"cle": "couleurs_nombre", "etape": "separer", "libelle": "nombre de couleurs (palette automatique)", "type": "entier", "min": 2, "max": COULEURS_MAX, "pas": 1},
-        {"cle": "couleurs_lissage", "etape": "separer", "libelle": "lissage avant séparation (px)", "type": "reel", "min": 0, "max": 10, "pas": 0.1},
-        {"cle": "couleurs_agrandissement", "etape": "separer", "libelle": "agrandissement de l'image (×) : plus de traits, calcul plus long", "type": "reel", "min": 1, "max": 3, "pas": 0.5},
-        *_parametres_normaliser(libelle_amplitude="amplitude (0 : pas de normalisation)"),
-        {"cle": "graver_rayon", "etape": "graver", "libelle": "épaisseur des traits", "type": "reel", "min": 0, "max": 2, "pas": 0.01},
-        {"cle": "graver_densite", "etape": "graver", "libelle": "densité des hachures", "type": "reel", "min": 0, "max": 200, "pas": 1},
-        {"cle": "graver_coherence", "etape": "graver", "libelle": "cohérence (les traits suivent les formes)", "type": "reel", "min": 0, "max": 40, "pas": 0.5},
-        {"cle": "graver_seuil", "etape": "graver", "libelle": "seuil de hachurage (%)", "type": "reel", "min": 0, "max": 100, "pas": 1},
-        {"cle": "graver_aire_min", "etape": "graver", "libelle": "aire minimale des traits", "type": "entier", "min": -256, "max": 256, "pas": 1},
-        {"cle": "tramer_luminosite", "etape": "tramer", "libelle": "luminosité (%)", "type": "reel", "min": -100, "max": 100, "pas": 0.1},
-        {"cle": "tramer_contraste", "etape": "tramer", "libelle": "contraste (%)", "type": "reel", "min": -100, "max": 100, "pas": 0.1},
-        {"cle": "tramer_gamma", "etape": "tramer", "libelle": "gamma (%)", "type": "reel", "min": -100, "max": 100, "pas": 0.1},
-        *_parametres_redim_gcode_apercu(nettoyage_min=0),
-    ],
-}
-for _mode, _parametres in PARAMETRES_PAR_MODE.items():
-    for _p in _parametres:
-        _p["defaut"] = cli.DEFAUTS_PAR_MODE[_mode][_p["cle"]]
-PARAMETRES = PARAMETRES_PAR_MODE["cmjn"]
-MOTIF_HEXA = re.compile(r"^#[0-9a-f]{6}$")
-
-
-def mode_du_travail(etat):
-    return etat.get("mode") or MODE_DEFAUT
-
-
-def dossier_de(mode, commande):
-    """Dossier produit par une étape (sous-commande) dans un mode."""
-    return next(d for c, d, _ in ETAPES_PAR_MODE[mode] if c == commande)
-
-TAILLE_MAX_ENVOI = 40 * 1024 * 1024  # octets
-PIXELS_MAX = 25_000_000              # image de travail (~5000 × 5000) : au-delà, des heures de calcul
-PIXELS_MAX_ORIGINAL = 100_000_000    # image envoyée, avant réduction (mémoire)
-COTE_MAX_BORNES = (100, 10_000)      # bornes de l'option de réduction à l'envoi (px)
+TAILLE_MAX_ENVOI = 40 * 1024 * 1024  # image envoyée (octets)
+TAILLE_MAX_TOILE = 2 * 1024 * 1024   # document JSON d'une toile
 TAILLE_MINIATURE_MAX = 2000          # px
-
-MOTIF_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
 MOTIF_NOM_FICHIER = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
-MOTIF_PROGRESSION = re.compile(r"^\[(\d+)/\d+\]")
-
+MOTIF_EMPREINTE = re.compile(r"^[0-9a-f]{24}$")
 ETATS_ACTIFS = {"en_attente", "en_cours"}
+# Réseaux autorisés : le tailnet Tailscale (IPv4 et IPv6)
+RESEAUX_TAILNET = [ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48")]
+RESEAUX_LOCAUX = [ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("::1/128")]
 
 
 def _maintenant():
     return time.strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def version_interface(dossier=RACINE / "web"):
-    """Empreinte des fichiers de la page : change dès que l'un d'eux est
-    modifié sur le disque. Une page ouverte la compare à celle qu'elle a
+def version_interface(dossier=DOSSIER_WEB):
+    """Empreinte des fichiers de la page, sous-dossiers compris : change dès
+    que l'un d'eux est modifié. Une page ouverte la compare à celle qu'elle a
     chargée pour savoir si elle doit se recharger."""
     empreinte = hashlib.sha256()
-    for fichier in sorted(Path(dossier).iterdir()):
+    for fichier in sorted(Path(dossier).rglob("*")):
         if fichier.is_file():
-            empreinte.update(fichier.name.encode())
+            empreinte.update(str(fichier.relative_to(dossier)).encode())
             empreinte.update(fichier.read_bytes())
     return empreinte.hexdigest()[:12]
 
@@ -174,253 +96,217 @@ class FichiersPage(StaticFiles):
         return reponse
 
 
-def _derniere_etape(texte):
-    """Numéro du dernier marqueur "[n/total]" (affiché par `cli.py tout`)."""
-    etape = None
-    for ligne in texte.splitlines():
-        if m := MOTIF_PROGRESSION.match(ligne):
-            etape = int(m.group(1))
-    return etape
-
-
 # ---------------------------------------------------------------------------
-# Gestion des travaux (dossiers + file d'exécution)
+# Sécurité
 # ---------------------------------------------------------------------------
-class Travaux:
-    """Dossiers des travaux, file d'attente et processus de calcul en cours."""
+class Securite:
+    """Middleware ASGI : connexions du tailnet seulement (et locales si
+    `local`), noms d'hôte attendus (contre le « DNS rebinding ») et, pour
+    toute requête qui modifie quelque chose, en-tête `X-Atelier: 1` et
+    origine identique (contre les requêtes envoyées par une autre page)."""
 
-    def __init__(self, dossier):
-        self.dossier = Path(dossier).resolve()
-        self.file = None          # asyncio.Queue, créée dans la boucle du serveur
-        self.attente = []         # ids en attente, dans l'ordre (pour la position)
-        self.processus = {}       # id -> asyncio.subprocess.Process
-        self.annulations = set()  # ids dont l'annulation a été demandée
+    def __init__(self, app, local=False, hotes=None):
+        self.app = app
+        self.reseaux = RESEAUX_TAILNET + (RESEAUX_LOCAUX if local else [])
+        self.local = local
+        self.hotes = {h.lower() for h in hotes} if hotes else None
 
-    # --- chemins et état --------------------------------------------------
-    def chemin(self, id_travail):
-        """Dossier d'un travail ; 404 si l'identifiant est invalide ou inconnu."""
-        if not MOTIF_ID.match(id_travail):
-            raise HTTPException(404, "travail inconnu")
-        chemin = self.dossier / id_travail
-        if not (chemin / "etat.json").is_file():
-            raise HTTPException(404, "travail inconnu")
-        return chemin
-
-    def lire_etat(self, id_travail):
-        with open(self.chemin(id_travail) / "etat.json", encoding="utf-8") as f:
-            return json.load(f)
-
-    def ecrire_etat(self, id_travail, etat):
-        chemin = self.dossier / id_travail / "etat.json"
-        temporaire = chemin.with_suffix(".tmp")
-        with open(temporaire, "w", encoding="utf-8") as f:
-            json.dump(etat, f, indent=2, ensure_ascii=False)
-        os.replace(temporaire, chemin)  # écriture atomique
-
-    def infos(self, id_travail):
-        """État d'un travail + fichiers produits par chaque étape."""
-        etat = self.lire_etat(id_travail)
-        etat["mode"] = mode_du_travail(etat)
-        # Paramètres ajoutés depuis la création du travail : valeur par défaut.
-        defauts = {p["cle"]: p["defaut"] for p in PARAMETRES_PAR_MODE[etat["mode"]]}
-        etat["parametres"] = {**defauts, **(etat.get("parametres") or {})}
-        dossier = self.chemin(id_travail)
-        fichiers = {}
-        for _, nom_dossier, _ in ETAPES_PAR_MODE[etat["mode"]]:
-            sous_dossier = dossier / nom_dossier
-            if sous_dossier.is_dir():
-                fichiers[nom_dossier] = sorted(
-                    f.name for f in sous_dossier.iterdir()
-                    if f.is_file() and MOTIF_NOM_FICHIER.match(f.name))
-        etat["fichiers"] = fichiers
-        execution = etat.get("execution")
-        if execution:
-            journal = dossier / "journal.txt"
-            if execution["commande"] == "tout" and journal.is_file():
-                execution["etape"] = _derniere_etape(journal.read_text(encoding="utf-8", errors="replace"))
-            if execution["etat"] == "en_attente":
-                etat["position"] = self.position(id_travail)
-        return etat
-
-    def position(self, id_travail):
-        """Rang dans la file d'attente (1 = prochain à passer)."""
-        return self.attente.index(id_travail) + 1 if id_travail in self.attente else None
-
-    def lister(self):
-        resumes = []
-        if not self.dossier.is_dir():
-            return resumes
-        for chemin in sorted(self.dossier.iterdir(), reverse=True):
-            if MOTIF_ID.match(chemin.name) and (chemin / "etat.json").is_file():
-                etat = self.lire_etat(chemin.name)
-                resume = {cle: etat.get(cle) for cle in
-                          ("id", "nom", "largeur_px", "hauteur_px", "cree", "execution")}
-                resume["mode"] = mode_du_travail(etat)
-                dossier_apercu = dossier_de(resume["mode"], "previsualiser")
-                resume["dossier_apercu"] = dossier_apercu
-                resume["apercu"] = (chemin / dossier_apercu / "compose.png").is_file()
-                resumes.append(resume)
-        return resumes
-
-    # --- création ----------------------------------------------------------
-    def creer(self, fichier_recu, nom_original, cote_max=None, mode=MODE_DEFAUT):
-        """Valide l'image reçue, la normalise en PNG RGB et crée le travail
-        dans le mode demandé ("cmjn" ou "couleurs").
-
-        Si `cote_max` est donné, l'image est réduite (jamais agrandie) pour
-        que son plus grand côté mesure au plus `cote_max` pixels : les étapes
-        1 à 5 travaillent pixel par pixel, une photo de téléphone de 12 Mpx
-        prend sinon une vingtaine de minutes. Appelée dans un thread (PIL est
-        bloquant)."""
+    def _client_autorise(self, client):
+        if not client:
+            return False
+        if self.local and client[0] == "testclient":
+            return True
         try:
-            with Image.open(fichier_recu) as img:
-                largeur, hauteur = img.size
-                if largeur * hauteur > PIXELS_MAX_ORIGINAL:
-                    raise HTTPException(413, f"image trop grande ({largeur}×{hauteur} px, "
-                                             f"maximum {PIXELS_MAX_ORIGINAL // 1_000_000} Mpx)")
-                img.load()
-                img = ImageOps.exif_transpose(img)  # photos de téléphone
-                if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
-                    img = img.convert("RGBA")
-                    fond = Image.new("RGBA", img.size, (255, 255, 255, 255))
-                    img = Image.alpha_composite(fond, img)
-                img = img.convert("RGB")
-        except HTTPException:
-            raise
-        except Image.DecompressionBombError:
-            raise HTTPException(413, f"image trop grande (maximum {PIXELS_MAX_ORIGINAL // 1_000_000} Mpx)")
-        except Exception:
-            raise HTTPException(400, "fichier illisible : ce n'est pas une image reconnue")
+            adresse = ipaddress.ip_address(client[0])
+        except ValueError:
+            return False
+        return any(adresse in reseau for reseau in self.reseaux)
 
-        taille_origine = img.size  # après redressement EXIF
-        if cote_max and max(img.size) > cote_max:
-            rapport = cote_max / max(img.size)
-            nouvelle = (max(1, round(img.width * rapport)), max(1, round(img.height * rapport)))
-            img = img.resize(nouvelle, Image.LANCZOS)
-        if img.width * img.height > PIXELS_MAX:
-            raise HTTPException(413, f"image trop grande ({img.width}×{img.height} px, maximum "
-                                     f"{PIXELS_MAX // 1_000_000} Mpx) : choisir une réduction à l'envoi")
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        entetes = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
+        hote = entetes.get("host", "").lower()
+        refus = None
+        if not self._client_autorise(scope.get("client")):
+            refus = "accès réservé au tailnet"
+        elif self.hotes is not None and hote not in self.hotes:
+            refus = "nom d'hôte inattendu"
+        elif scope["method"] not in ("GET", "HEAD", "OPTIONS"):
+            origine = entetes.get("origin")
+            site = entetes.get("sec-fetch-site")
+            if entetes.get("x-atelier") != "1":
+                refus = "en-tête X-Atelier manquant"
+            elif origine and urllib.parse.urlsplit(origine).netloc.lower() != hote:
+                refus = "requête venue d'un autre site"
+            elif site and site not in ("same-origin", "none"):
+                refus = "requête venue d'un autre site"
+        if refus:
+            reponse = JSONResponse({"erreur": refus}, status_code=403)
+            return await reponse(scope, receive, send)
+        return await self.app(scope, receive, send)
 
-        id_travail = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
-        dossier = self.dossier / id_travail
-        dossier.mkdir(parents=True)
-        img.save(dossier / "entree.png")
-        parametres = valider_parametres({}, mode)
-        etat = {
-            "id": id_travail,
-            "mode": mode,
-            "nom": nom_original,
-            "largeur_px": img.width,
-            "hauteur_px": img.height,
-            "taille_origine": list(taille_origine),
-            "cree": _maintenant(),
-            "parametres": parametres,
-            "execution": None,
-        }
-        self.ecrire_etat(id_travail, etat)
-        return id_travail
 
-    # --- exécution ---------------------------------------------------------
-    def demander(self, id_travail, commande, parametres):
-        """Met une exécution en file d'attente."""
-        etat = self.lire_etat(id_travail)
-        if etat["execution"] and etat["execution"]["etat"] in ETATS_ACTIFS:
-            raise HTTPException(409, "un calcul est déjà prévu ou en cours pour ce travail")
-        etat["parametres"] = parametres
-        etat["execution"] = {"commande": commande, "etat": "en_attente", "demande": _maintenant(),
-                             "debut": None, "fin": None, "code": None, "etape": None}
-        dossier = self.chemin(id_travail)
-        with open(dossier / "parametres.json", "w", encoding="utf-8") as f:
-            json.dump(parametres, f, indent=2, ensure_ascii=False)
-        (dossier / "journal.txt").unlink(missing_ok=True)  # journal de l'exécution précédente
-        self.ecrire_etat(id_travail, etat)
-        self.annulations.discard(id_travail)
-        self.attente.append(id_travail)
-        self.file.put_nowait(id_travail)
+# ---------------------------------------------------------------------------
+# Calculs : file d'attente, un processus par nœud
+# ---------------------------------------------------------------------------
+class Calculs:
+    """File d'attente des calculs, processus en cours et état d'exécution de
+    chaque toile (`execution.json` dans son dossier)."""
 
-    def annuler(self, id_travail):
-        etat = self.lire_etat(id_travail)
-        execution = etat["execution"]
-        if not execution or execution["etat"] not in ETATS_ACTIFS:
+    def __init__(self, donnees):
+        self.donnees = donnees
+        self.file = None          # asyncio.Queue, créée dans la boucle du serveur
+        self.attente = []         # toiles en attente, dans l'ordre (pour la position)
+        self.processus = {}       # toile -> processus du nœud en cours
+        self.annulations = set()  # toiles dont l'annulation a été demandée
+
+    def dossier(self, ident):
+        try:
+            dossier = self.donnees.dossier_toile(ident)
+        except KeyError:
+            raise HTTPException(404, "toile inconnue") from None
+        if not (dossier / "toile.json").is_file():
+            raise HTTPException(404, "toile inconnue")
+        return dossier
+
+    def lire(self, ident):
+        """État de la dernière exécution de la toile, ou None."""
+        try:
+            return json.loads((self.dossier(ident) / "execution.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def ecrire(self, ident, etat):
+        chemin = self.dossier(ident) / "execution.json"
+        temporaire = chemin.with_name(f".execution-{secrets.token_hex(4)}.json")
+        temporaire.write_text(json.dumps(etat, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(temporaire, chemin)
+
+    def actif(self, ident):
+        etat = self.lire(ident)
+        return bool(etat and etat["etat"] in ETATS_ACTIFS)
+
+    def position(self, ident):
+        """Rang dans la file d'attente (1 = la prochaine), ou None."""
+        return self.attente.index(ident) + 1 if ident in self.attente else None
+
+    def demander(self, ident, cible=None, forcer=False):
+        if self.actif(ident):
+            raise HTTPException(409, "un calcul est déjà prévu ou en cours pour cette toile")
+        (self.dossier(ident) / "journal.txt").unlink(missing_ok=True)
+        self.ecrire(ident, {"etat": "en_attente", "cible": cible, "forcer": bool(forcer),
+                            "demande": _maintenant(), "debut": None, "fin": None,
+                            "plan": [], "faits": [], "en_cours": None, "erreur": None})
+        self.annulations.discard(ident)
+        self.attente.append(ident)
+        self.file.put_nowait(ident)
+
+    def annuler(self, ident):
+        etat = self.lire(ident)
+        if not etat or etat["etat"] not in ETATS_ACTIFS:
             raise HTTPException(409, "aucun calcul à annuler")
-        self.annulations.add(id_travail)
-        processus = self.processus.get(id_travail)
-        if processus is None:
-            # encore en attente : l'exécuteur l'ignorera
-            if id_travail in self.attente:
-                self.attente.remove(id_travail)
-            execution.update(etat="annule", fin=_maintenant())
-            self.ecrire_etat(id_travail, etat)
-        else:
+        self.annulations.add(ident)
+        processus = self.processus.get(ident)
+        if processus is None and ident in self.attente:  # pas encore commencé
+            self.attente.remove(ident)
+            etat.update(etat="annule", fin=_maintenant())
+            self.ecrire(ident, etat)
+        elif processus is not None:
             _tuer(processus)
 
     async def executeur(self):
-        """Tâche de fond : exécute les travaux de la file un par un."""
+        """Tâche de fond : exécute les calculs de la file un par un."""
         while True:
-            id_travail = await self.file.get()
-            if id_travail in self.attente:
-                self.attente.remove(id_travail)
+            ident = await self.file.get()
+            if ident in self.attente:
+                self.attente.remove(ident)
             try:
-                await self._executer(id_travail)
+                await self._executer(ident)
             except Exception as erreur:  # le serveur doit survivre à tout
-                print(f"⚠️  travail {id_travail} : {erreur!r}", file=sys.stderr)
+                print(f"⚠️  toile {ident} : {erreur!r}", file=sys.stderr)
                 with contextlib.suppress(Exception):
-                    etat = self.lire_etat(id_travail)
-                    etat["execution"].update(etat="echec", fin=_maintenant())
-                    self.ecrire_etat(id_travail, etat)
+                    etat = self.lire(ident)
+                    etat.update(etat="echec", fin=_maintenant(), erreur=str(erreur), en_cours=None)
+                    self.ecrire(ident, etat)
             finally:
-                self.processus.pop(id_travail, None)
+                self.processus.pop(ident, None)
+                self.annulations.discard(ident)
                 self.file.task_done()
 
-    async def _executer(self, id_travail):
-        dossier = self.chemin(id_travail)
-        etat = self.lire_etat(id_travail)
-        execution = etat["execution"]
-        # Annulé pendant l'attente, ou doublon dans la file (annulé puis
-        # relancé avant d'avoir été dépilé) : rien à faire.
-        if not execution or execution["etat"] != "en_attente":
+    async def _executer(self, ident):
+        etat = self.lire(ident)
+        # Annulé pendant l'attente, ou doublon dans la file : rien à faire
+        if not etat or etat["etat"] != "en_attente" or ident in self.annulations:
             return
-        commande = execution["commande"]
-        arguments = [sys.executable, str(RACINE / "cli.py"), commande, "--mode", mode_du_travail(etat),
-                     "-s", str(dossier), "-c", str(dossier / "parametres.json")]
-        if commande in COMMANDES_AVEC_ENTREE:
-            arguments += ["-e", str(dossier / "entree.png")]
+        dossier = self.dossier(ident)
+        toile = self.donnees.lire(ident)  # cliché : la toile peut changer pendant le calcul
+        etat.update(etat="en_cours", debut=_maintenant())
+        try:
+            plan = await run_in_threadpool(execution.planifier, toile, dossier, self.donnees.env,
+                                           etat["cible"], etat["forcer"])
+        except ValueError as e:
+            etat.update(etat="echec", fin=_maintenant(), erreur=str(e))
+            self.ecrire(ident, etat)
+            return
+        await run_in_threadpool(Resultats(dossier).nettoyer, set(toile["noeuds"]))
+        fichier_plan = dossier / "plan.json"
+        fichier_plan.write_text(json.dumps({"toile": toile, "empreintes": plan["empreintes"]},
+                                           ensure_ascii=False), encoding="utf-8")
+        etat.update(plan=plan["noeuds"], ignores=plan["ignores"])
+        self.ecrire(ident, etat)
 
-        execution.update(etat="en_cours", debut=_maintenant())
-        self.ecrire_etat(id_travail, etat)
-        with open(dossier / "journal.txt", "wb") as journal:
-            processus = await asyncio.create_subprocess_exec(
-                *arguments, stdout=journal, stderr=asyncio.subprocess.STDOUT,
-                cwd=str(RACINE), start_new_session=True)  # groupe à part : annulation propre
-            self.processus[id_travail] = processus
-            code = await processus.wait()
-
-        etat = self.lire_etat(id_travail)
-        if id_travail in self.annulations:
-            self.annulations.discard(id_travail)
-            resultat = "annule"
-        elif code == -signal.SIGTERM:
-            # arrêté de l'extérieur (systemd qui arrête le service, kill) : le calcul n'a pas échoué
-            resultat = "interrompu"
-        else:
-            resultat = "termine" if code == 0 else "echec"
-        etat["execution"].update(etat=resultat, fin=_maintenant(), code=code)
-        self.ecrire_etat(id_travail, etat)
+        # Les calculs ne voient pas les secrets du serveur (clés d'API)
+        environnement = {k: v for k, v in os.environ.items() if not k.startswith("VENICE_")}
+        environnement["PYTHONUNBUFFERED"] = "1"
+        resultat = "termine"
+        with open(dossier / "journal.txt", "ab") as journal:
+            for ident_noeud, raison in plan["ignores"]:
+                journal.write(f"⚠️  nœud {ident_noeud} ignoré : {raison}\n".encode())
+            if not plan["noeuds"]:
+                journal.write("tout est à jour\n".encode())
+            for k, noeud in enumerate(plan["noeuds"], 1):
+                type_noeud = registre.type_noeud(toile["noeuds"][noeud]["type"])
+                journal.write(f"[{k}/{len(plan['noeuds'])}] {type_noeud.titre} ({noeud})\n".encode())
+                journal.flush()
+                etat["en_cours"] = noeud
+                self.ecrire(ident, etat)
+                processus = await asyncio.create_subprocess_exec(
+                    sys.executable, str(RACINE / "cli.py"), "noeud", ident, noeud,
+                    "--plan", str(fichier_plan), "--donnees", str(self.donnees.racine),
+                    stdout=journal, stderr=asyncio.subprocess.STDOUT, cwd=str(RACINE),
+                    env=environnement, start_new_session=True)  # groupe à part : annulation propre
+                self.processus[ident] = processus
+                code = await processus.wait()
+                self.processus.pop(ident, None)
+                if ident in self.annulations:
+                    resultat = "annule"
+                elif code == -signal.SIGTERM:
+                    # arrêté de l'extérieur (systemd qui arrête le service) : pas un échec
+                    resultat = "interrompu"
+                elif code != 0:
+                    resultat = "echec"
+                    etat["erreur"] = f"le nœud {noeud} ({type_noeud.titre}) a échoué"
+                if resultat != "termine":
+                    break
+                etat["faits"].append(noeud)
+                self.ecrire(ident, etat)
+        etat.update(etat=resultat, fin=_maintenant(), en_cours=None if resultat == "termine" else etat["en_cours"])
+        self.ecrire(ident, etat)
 
     def marquer_interrompus(self):
         """Au démarrage : les calculs qui tournaient quand le serveur s'est
         arrêté ne reprendront pas."""
-        for resume in self.lister():
-            execution = resume["execution"]
-            if execution and execution["etat"] in ETATS_ACTIFS:
-                etat = self.lire_etat(resume["id"])
-                etat["execution"].update(etat="interrompu", fin=_maintenant())
-                self.ecrire_etat(resume["id"], etat)
+        for ident in self.donnees.lister():
+            etat = self.lire(ident)
+            if etat and etat["etat"] in ETATS_ACTIFS:
+                etat.update(etat="interrompu", fin=_maintenant())
+                self.ecrire(ident, etat)
 
 
 def _tuer(processus, delai=5):
-    """Arrête un calcul et tous ses workers (même groupe de processus) :
-    SIGTERM, puis SIGKILL s'il tourne encore après `delai` secondes."""
+    """Arrête un nœud et tous ses processus (même groupe) : SIGTERM, puis
+    SIGKILL s'il tourne encore après `delai` secondes."""
     with contextlib.suppress(ProcessLookupError):
         os.killpg(processus.pid, signal.SIGTERM)
 
@@ -433,278 +319,446 @@ def _tuer(processus, delai=5):
 
 
 # ---------------------------------------------------------------------------
-# Validation
+# Lecture d'une toile pour la page
 # ---------------------------------------------------------------------------
-def valider_parametres(recus, mode=MODE_DEFAUT):
-    """Vérifie type et bornes de chaque paramètre du mode ; les absents
-    prennent leur valeur par défaut. Retourne le dict complet ou lève une 400."""
-    if not isinstance(recus, dict):
-        raise HTTPException(400, "paramètres invalides")
-    parametres = PARAMETRES_PAR_MODE[mode]
-    inconnus = set(recus) - {p["cle"] for p in parametres}
-    if inconnus:
-        raise HTTPException(400, f"paramètres inconnus : {', '.join(sorted(inconnus))}")
-    valides = {}
-    for p in parametres:
-        valeur = recus.get(p["cle"], p["defaut"])
-        if p["type"] == "palette":
-            if (not isinstance(valeur, list) or len(valeur) > p["max"]
-                    or not all(isinstance(c, str) and MOTIF_HEXA.match(c.lower()) for c in valeur)):
-                raise HTTPException(400, f"{p['cle']} : liste d'au plus {p['max']} couleurs #rrggbb attendue")
-            valeur = [c.lower() for c in valeur]
-        elif p["type"] == "booleen":
-            if not isinstance(valeur, bool):
-                raise HTTPException(400, f"{p['cle']} : booléen attendu")
-        else:
-            if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
-                raise HTTPException(400, f"{p['cle']} : nombre attendu")
-            if p["type"] == "entier":
-                if valeur != int(valeur):
-                    raise HTTPException(400, f"{p['cle']} : entier attendu")
-                valeur = int(valeur)
-            if not p["min"] <= valeur <= p["max"]:
-                raise HTTPException(400, f"{p['cle']} : doit être entre {p['min']} et {p['max']}")
-        valides[p["cle"]] = valeur
-    return valides
+def _resultat_pour_la_page(resultat):
+    """sortie.json d'un résultat, sans chemin du disque."""
+    if not resultat:
+        return None
+    return {cle: resultat.get(cle) for cle in ("empreinte", "debut", "fin", "duree", "sorties", "infos",
+                                                "avertissements")}
 
 
-def _fichier_du_travail(travaux, id_travail, dossier, nom):
-    """Chemin d'un fichier produit par une étape, après validation stricte
-    (pas de ../, dossier d'étape connu, fichier existant)."""
-    chemin_travail = travaux.chemin(id_travail)
-    if dossier not in DOSSIERS_ETAPES or not MOTIF_NOM_FICHIER.match(nom):
-        raise HTTPException(404, "fichier inconnu")
-    chemin = chemin_travail / dossier / nom
-    if not chemin.is_file():
-        raise HTTPException(404, "fichier inconnu")
-    return chemin
+def etats_pour_la_page(donnees, ident, toile):
+    etats = execution.etats(toile, donnees.dossier_toile(ident), donnees.env)
+    return {n: {**e, "resultat": _resultat_pour_la_page(e["resultat"])} for n, e in etats.items()}
+
+
+async def _corps_json(request, taille_max=64 * 1024):
+    """Corps JSON (objet) de la requête ; 415, 413 ou 400 sinon."""
+    if not request.headers.get("content-type", "").startswith("application/json"):
+        raise HTTPException(415, "corps JSON attendu (Content-Type: application/json)")
+    corps = await request.body()
+    if len(corps) > taille_max:
+        raise HTTPException(413, "document trop gros")
+    try:
+        donnees = json.loads(corps)
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(400, "JSON invalide") from None
+    if not isinstance(donnees, dict):
+        raise HTTPException(400, "objet JSON attendu")
+    return donnees
+
+
+def _apercu(donnees, ident, toile):
+    """URL d'une vignette de la toile : la dernière superposition rendue,
+    sinon l'image du premier nœud Image."""
+    resultats = Resultats(donnees.dossier_toile(ident))
+    for noeud, contenu in toile["noeuds"].items():
+        if contenu["type"] == "rendu":
+            dernier = resultats.dernier(noeud)
+            if dernier and dernier["sorties"].get("apercu"):
+                fichier = dernier["sorties"]["apercu"][0]["fichier"]
+                return f"/api/toiles/{ident}/miniatures/{noeud}/{dernier['empreinte']}/{fichier}"
+    for contenu in toile["noeuds"].values():
+        if contenu["type"] == "image" and contenu["reglages"].get("image"):
+            return f"/api/bibliotheque/{contenu['reglages']['image']}/vignette"
+    return None
+
+
+def resume_toile(donnees, calculs, ident):
+    toile = donnees.lire(ident)
+    dossier = donnees.dossier_toile(ident)
+    return {"id": ident, "nom": toile["nom"], "cree": toile.get("cree"), "revision": toile["revision"],
+            "modifie": time.strftime("%Y-%m-%dT%H:%M:%S",
+                                     time.localtime((dossier / "toile.json").stat().st_mtime)),
+            "noeuds": len(toile["noeuds"]), "execution": calculs.lire(ident),
+            "apercu": _apercu(donnees, ident, toile)}
+
+
+def images_utilisees(donnees):
+    """{identifiant d'image : [noms des toiles qui l'utilisent]}."""
+    utilisees = {}
+    for ident in donnees.lister():
+        try:
+            toile = donnees.lire(ident)
+        except (KeyError, ValueError):
+            continue
+        for contenu in toile["noeuds"].values():
+            image = contenu["reglages"].get("image") if contenu["type"] == "image" else None
+            if image:
+                utilisees.setdefault(image, []).append(toile["nom"] or ident)
+    return utilisees
 
 
 # ---------------------------------------------------------------------------
-# Routes
+# Routes : configuration
 # ---------------------------------------------------------------------------
+_CONFIG = {}
+
+
+def _config_compressee():
+    """Catalogue des types de nœuds (quelques centaines de Ko), calculé une
+    fois et compressé : les types ne changent pas pendant que le serveur tourne."""
+    if not _CONFIG:
+        types = [t.en_json() for t in registre.types().values()]
+        contenu = json.dumps({"types": types, "modeles": mt.modeles(), "types_donnees": registre.TYPES_DONNEES,
+                              "limites": {"taille_max_envoi": TAILLE_MAX_ENVOI}}, ensure_ascii=False).encode()
+        _CONFIG["brut"] = contenu
+        _CONFIG["gzip"] = gzip.compress(contenu, 6)
+        _CONFIG["etag"] = '"' + hashlib.sha256(contenu).hexdigest()[:16] + '"'
+    return _CONFIG
+
+
+async def route_catalogue(request):
+    config = await run_in_threadpool(_config_compressee)
+    entetes = {"ETag": config["etag"], "Cache-Control": "no-cache"}
+    if request.headers.get("if-none-match") == config["etag"]:
+        return Response(status_code=304, headers=entetes)
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        return Response(config["gzip"], media_type="application/json",
+                        headers={**entetes, "Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
+    return Response(config["brut"], media_type="application/json", headers=entetes)
+
+
 async def route_version(request):
     return JSONResponse({"version": await run_in_threadpool(version_interface)},
                         headers={"Cache-Control": "no-store"})
 
 
-async def route_parametres(request):
-    return JSONResponse({
-        "version": await run_in_threadpool(version_interface),
-        "mode_defaut": MODE_DEFAUT,
-        "modes": {mode: {"libelle": libelle,
-                         "parametres": PARAMETRES_PAR_MODE[mode],
-                         "etapes": [{"commande": c, "dossier": d, "libelle": l}
-                                    for c, d, l in ETAPES_PAR_MODE[mode]]}
-                  for mode, libelle in MODES.items()},
-        "limites": {"taille_max_envoi": TAILLE_MAX_ENVOI, "pixels_max": PIXELS_MAX,
-                    "pixels_max_original": PIXELS_MAX_ORIGINAL, "cote_max": COTE_MAX_BORNES},
-    })
-
-
-async def route_liste(request):
-    travaux = request.app.state.travaux
-    return JSONResponse(await run_in_threadpool(travaux.lister))
-
-
-async def route_creer(request):
-    """Reçoit l'image brute dans le corps de la requête (pas de multipart) ;
-    le nom d'origine est dans l'en-tête X-Nom-Fichier (encodé URL). Option
-    ?cote_max=N : réduire l'image pour que son plus grand côté fasse au plus
-    N pixels (0 ou absent : pas de réduction). Option ?mode=cmjn|couleurs
-    (défaut : cmjn)."""
-    travaux = request.app.state.travaux
+# ---------------------------------------------------------------------------
+# Routes : bibliothèque
+# ---------------------------------------------------------------------------
+async def route_bibliotheque(request):
+    donnees = request.app.state.donnees
     try:
-        cote_max = int(request.query_params.get("cote_max", "0"))
+        n = max(1, min(200, int(request.query_params.get("n", "60"))))
     except ValueError:
-        raise HTTPException(400, "cote_max : entier attendu")
-    mode = request.query_params.get("mode", MODE_DEFAUT)
-    if mode not in MODES:
-        raise HTTPException(400, f"mode inconnu (attendu : {', '.join(MODES)})")
-    if cote_max and not COTE_MAX_BORNES[0] <= cote_max <= COTE_MAX_BORNES[1]:
-        raise HTTPException(400, f"cote_max : doit être entre {COTE_MAX_BORNES[0]} et {COTE_MAX_BORNES[1]} "
-                                 "(ou 0 pour ne pas réduire)")
-    travaux.dossier.mkdir(parents=True, exist_ok=True)
-    nom = urllib.parse.unquote(request.headers.get("x-nom-fichier", "image"))
-    nom = os.path.basename(nom)[:120] or "image"
-    temporaire = travaux.dossier / f".envoi-{secrets.token_hex(8)}"
+        raise HTTPException(400, "n : entier attendu") from None
+    fiches, suite = await run_in_threadpool(donnees.bibliotheque.lister, request.query_params.get("avant"), n)
+    return JSONResponse({"images": fiches, "suite": suite})
+
+
+async def route_bibliotheque_ajouter(request):
+    """Image brute dans le corps de la requête ; son nom d'origine dans
+    l'en-tête X-Nom-Fichier (encodé URL)."""
+    donnees = request.app.state.donnees
+    nom = os.path.basename(urllib.parse.unquote(request.headers.get("x-nom-fichier", "image")))[:120] or "image"
+    morceaux, taille = [], 0
+    async for morceau in request.stream():
+        taille += len(morceau)
+        if taille > TAILLE_MAX_ENVOI:
+            raise HTTPException(413, f"fichier trop gros (maximum {TAILLE_MAX_ENVOI // 2 ** 20} Mo)")
+        morceaux.append(morceau)
+    if not taille:
+        raise HTTPException(400, "fichier vide")
     try:
-        with open(temporaire, "wb") as f:
-            async for morceau in request.stream():
-                f.write(morceau)
-        if temporaire.stat().st_size == 0:
-            raise HTTPException(400, "fichier vide")
-        id_travail = await run_in_threadpool(travaux.creer, temporaire, nom, cote_max or None, mode)
-    finally:
-        temporaire.unlink(missing_ok=True)
-    return JSONResponse(await run_in_threadpool(travaux.infos, id_travail), status_code=201)
+        fiche = await run_in_threadpool(donnees.bibliotheque.ajouter, b"".join(morceaux),
+                                        {"nom": nom, "origine": "envoi"})
+    except ValueError as e:
+        raise HTTPException(413 if "trop grande" in str(e) else 400, str(e)) from None
+    return JSONResponse(fiche, status_code=201)
 
 
-async def route_travail(request):
-    travaux = request.app.state.travaux
-    return JSONResponse(await run_in_threadpool(travaux.infos, request.path_params["id"]))
+def _fichier_bibliotheque(request, vignette):
+    donnees = request.app.state.donnees
+    trouve = (donnees.bibliotheque.chemin_vignette if vignette else donnees.bibliotheque.chemin_image)(
+        request.path_params["image"])
+    if not trouve:
+        raise HTTPException(404, "image inconnue")
+    return FileResponse(trouve[0], media_type=trouve[1], headers={"Cache-Control": "max-age=86400"})
 
 
-async def route_supprimer(request):
-    travaux = request.app.state.travaux
-    id_travail = request.path_params["id"]
-    etat = travaux.lire_etat(id_travail)
-    if etat["execution"] and etat["execution"]["etat"] in ETATS_ACTIFS:
+async def route_bibliotheque_image(request):
+    return _fichier_bibliotheque(request, vignette=False)
+
+
+async def route_bibliotheque_vignette(request):
+    return _fichier_bibliotheque(request, vignette=True)
+
+
+async def route_bibliotheque_supprimer(request):
+    donnees = request.app.state.donnees
+    image = request.path_params["image"]
+    if donnees.bibliotheque.fiche(image) is None:
+        raise HTTPException(404, "image inconnue")
+    utilisees = await run_in_threadpool(images_utilisees, donnees)
+    if image in utilisees:
+        raise HTTPException(409, f"image utilisée par : {', '.join(utilisees[image])}")
+    await run_in_threadpool(donnees.bibliotheque.supprimer, image)
+    return Response(status_code=204)
+
+
+# ---------------------------------------------------------------------------
+# Routes : toiles
+# ---------------------------------------------------------------------------
+def _ident(request):
+    request.app.state.calculs.dossier(request.path_params["toile"])  # 404 si inconnue
+    return request.path_params["toile"]
+
+
+async def route_toiles(request):
+    donnees, calculs = request.app.state.donnees, request.app.state.calculs
+
+    def lister():
+        resumes = []
+        for ident in donnees.lister():
+            with contextlib.suppress(KeyError, ValueError):
+                resumes.append(resume_toile(donnees, calculs, ident))
+        return resumes
+    return JSONResponse(await run_in_threadpool(lister))
+
+
+async def route_toile_creer(request):
+    """{"modele": "cmjn", "image": id, "nom": "…"} : à partir d'un modèle ;
+    {"toile": {...}} : copie d'une toile (sans ses résultats)."""
+    donnees = request.app.state.donnees
+    corps = await _corps_json(request, TAILLE_MAX_TOILE)
+    try:
+        if "toile" in corps:
+            nouvelle = mt.valider(corps["toile"])[0]
+            if isinstance(corps.get("nom"), str):
+                nouvelle["nom"] = corps["nom"][:120]
+        else:
+            image = corps.get("image") or ""
+            fiche = donnees.bibliotheque.fiche(image) if image else {}
+            if fiche is None:
+                raise ValueError("image inconnue dans la bibliothèque")
+            nom = corps.get("nom") or fiche.get("nom") or ""
+            nouvelle = mt.instancier_modele(str(corps.get("modele") or ""), image, str(nom)[:120])
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    ident = await run_in_threadpool(donnees.creer, nouvelle)
+    return JSONResponse({"id": ident}, status_code=201)
+
+
+async def route_toile(request):
+    donnees, calculs = request.app.state.donnees, request.app.state.calculs
+    ident = _ident(request)
+
+    def lire():
+        toile = donnees.lire(ident)
+        dossier = donnees.dossier_toile(ident)
+        ancien = sorted(f.name for f in (dossier / "ancien").iterdir()) if (dossier / "ancien").is_dir() else []
+        return {"id": ident, "toile": toile, "etats": etats_pour_la_page(donnees, ident, toile),
+                "execution": calculs.lire(ident), "position": calculs.position(ident), "ancien": ancien}
+    return JSONResponse(await run_in_threadpool(lire))
+
+
+async def route_toile_enregistrer(request):
+    """{"toile": {...}, "revision": n} : n est la révision sur laquelle la page
+    a travaillé ; si la toile a été enregistrée entre-temps : 409."""
+    donnees = request.app.state.donnees
+    ident = _ident(request)
+    corps = await _corps_json(request, TAILLE_MAX_TOILE)
+    revision = corps.get("revision")
+    if isinstance(revision, bool) or not isinstance(revision, int):
+        raise HTTPException(400, "révision attendue")
+    try:
+        toile = await run_in_threadpool(donnees.enregistrer, ident, corps.get("toile"), revision)
+    except ConflitRevision as e:
+        return JSONResponse({"erreur": str(e), "revision": e.actuelle}, status_code=409)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    etats = await run_in_threadpool(etats_pour_la_page, donnees, ident, toile)
+    return JSONResponse({"revision": toile["revision"], "etats": etats})
+
+
+async def route_toile_supprimer(request):
+    donnees, calculs = request.app.state.donnees, request.app.state.calculs
+    ident = _ident(request)
+    if calculs.actif(ident):
         raise HTTPException(409, "annuler d'abord le calcul en cours")
-    await run_in_threadpool(shutil.rmtree, travaux.chemin(id_travail))
+    await run_in_threadpool(donnees.supprimer, ident)
     return Response(status_code=204)
 
 
 async def route_executer(request):
-    travaux = request.app.state.travaux
-    id_travail = request.path_params["id"]
-    travaux.chemin(id_travail)
-    try:
-        corps = await request.json()
-    except (ValueError, UnicodeDecodeError):
-        raise HTTPException(400, "JSON invalide")
-    mode = mode_du_travail(travaux.lire_etat(id_travail))
-    commandes = {"tout"} | {c for c, _, _ in ETAPES_PAR_MODE[mode]}
-    commande = corps.get("commande") if isinstance(corps, dict) else None
-    if commande not in commandes:
-        raise HTTPException(400, f"commande inconnue (attendu : {', '.join(sorted(commandes))})")
-    parametres = valider_parametres(corps.get("parametres", {}), mode)
-    travaux.demander(id_travail, commande, parametres)
-    return JSONResponse(await run_in_threadpool(travaux.infos, id_travail), status_code=202)
+    """{"noeud": id ou null (tous), "forcer": bool}."""
+    donnees, calculs = request.app.state.donnees, request.app.state.calculs
+    ident = _ident(request)
+    corps = await _corps_json(request)
+    noeud = corps.get("noeud")
+    if noeud is not None and noeud not in donnees.lire(ident)["noeuds"]:
+        raise HTTPException(400, "nœud inconnu")
+    calculs.demander(ident, noeud, bool(corps.get("forcer")))
+    return JSONResponse({"execution": calculs.lire(ident), "position": calculs.position(ident)}, status_code=202)
 
 
 async def route_annuler(request):
-    travaux = request.app.state.travaux
-    travaux.annuler(request.path_params["id"])
-    return JSONResponse(await run_in_threadpool(travaux.infos, request.path_params["id"]))
+    calculs = request.app.state.calculs
+    ident = _ident(request)
+    calculs.annuler(ident)
+    return JSONResponse({"execution": calculs.lire(ident)})
 
 
-async def route_journal(request):
-    """Flux SSE : lignes du journal au fil de l'eau + état de l'exécution.
-
-    Chaque évènement porte en `id` la position atteinte dans le journal :
-    après une coupure, le navigateur renvoie `Last-Event-ID` et le flux
-    reprend là où il s'était arrêté. Le flux se termine avec l'exécution.
-    """
-    travaux = request.app.state.travaux
-    id_travail = request.path_params["id"]
-    chemin_journal = travaux.chemin(id_travail) / "journal.txt"
+async def route_evenements(request):
+    """Flux SSE d'une toile ouverte : lignes du journal au fil de l'eau, état
+    de l'exécution, état des nœuds quand il change et révision de la toile
+    (une autre page l'a enregistrée). Chaque évènement porte en `id` la
+    position atteinte dans le journal : après une coupure, le navigateur
+    renvoie `Last-Event-ID` et le flux reprend là où il s'était arrêté."""
+    donnees, calculs = request.app.state.donnees, request.app.state.calculs
+    ident = _ident(request)
+    dossier = donnees.dossier_toile(ident)
+    chemin_journal = dossier / "journal.txt"
     try:
         position = int(request.headers.get("last-event-id", "0"))
     except ValueError:
         position = 0
 
+    une_fois = request.query_params.get("une_fois") is not None  # état courant puis fin (tests, outils)
+
     async def flux():
         nonlocal position
-        dernier_etat = None
-        etape = None
-        if position and chemin_journal.is_file():  # reprise après coupure
-            with open(chemin_journal, "rb") as f:
-                etape = _derniere_etape(f.read(position).decode("utf-8", errors="replace"))
+        dernier = {"execution": None, "revision": None, "date": None, "envoi": 0.0}
         while True:
-            etat = travaux.lire_etat(id_travail)
-            execution = etat["execution"] or {}
-            fini = execution.get("etat") not in ETATS_ACTIFS
+            try:
+                date = (dossier / "toile.json").stat().st_mtime_ns
+            except OSError:  # toile supprimée
+                yield "event: fin\ndata: {}\n\n"
+                return
+            execution_courante = calculs.lire(ident)
+            actif = bool(execution_courante and execution_courante["etat"] in ETATS_ACTIFS)
             lignes, reinitialiser = [], False
             if chemin_journal.is_file():
                 if chemin_journal.stat().st_size < position:  # nouvelle exécution
-                    position, etape, reinitialiser = 0, None, True
+                    position, reinitialiser = 0, True
                 with open(chemin_journal, "rb") as f:
                     f.seek(position)
-                    donnees = f.read()
-                # on n'envoie que des lignes complètes, sauf en fin d'exécution
-                coupure = len(donnees) if fini else donnees.rfind(b"\n") + 1
-                texte = donnees[:coupure].decode("utf-8", errors="replace")
-                lignes = texte.splitlines()
-                etape = _derniere_etape(texte) or etape
+                    contenu = f.read()
+                # on n'envoie que des lignes complètes, sauf hors exécution
+                coupure = contenu.rfind(b"\n") + 1 if actif else len(contenu)
+                lignes = contenu[:coupure].decode("utf-8", errors="replace").splitlines()
                 position += coupure
-            execution = {**execution, "etape": etape}
-            if lignes or reinitialiser or execution != dernier_etat:
-                message = {"lignes": lignes, "reinitialiser": reinitialiser,
-                           "execution": execution, "position": travaux.position(id_travail)}
+            elif position:
+                position, reinitialiser = 0, True
+            message = {}
+            # Premier passage, toile enregistrée ou exécution qui avance :
+            # révision et état des nœuds à jour
+            if date != dernier["date"] or execution_courante != dernier["execution"]:
+                with contextlib.suppress(OSError, ValueError, KeyError):
+                    toile = await run_in_threadpool(donnees.lire, ident)
+                    message["etats"] = await run_in_threadpool(etats_pour_la_page, donnees, ident, toile)
+                    message["revision"] = toile["revision"]
+                    message["execution"] = execution_courante
+                    message["position"] = calculs.position(ident)
+                    dernier.update(date=date, execution=execution_courante, revision=toile["revision"])
+            if lignes or reinitialiser:
+                message.update(lignes=lignes, reinitialiser=reinitialiser)
+            if message:
+                dernier["envoi"] = time.monotonic()
                 yield f"id: {position}\ndata: {json.dumps(message, ensure_ascii=False)}\n\n"
-                dernier_etat = execution
-            if fini:
+            if une_fois:
                 yield "event: fin\ndata: {}\n\n"
                 return
+            elif time.monotonic() - dernier["envoi"] > 15:
+                dernier["envoi"] = time.monotonic()
+                yield ": toujours là\n\n"  # garde la connexion ouverte
             if await request.is_disconnected():
                 return
-            await asyncio.sleep(0.4)
+            await asyncio.sleep(0.4 if actif else 1.0)
 
     return StreamingResponse(flux(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-async def route_fichier(request):
+async def route_journal_brut(request):
+    chemin = request.app.state.donnees.dossier_toile(_ident(request)) / "journal.txt"
+    if not chemin.is_file():
+        raise HTTPException(404, "pas encore de journal")
+    return FileResponse(chemin, media_type="text/plain; charset=utf-8")
+
+
+def _fichier_resultat(request):
+    """Chemin d'un fichier produit par un nœud, après validation stricte."""
     p = request.path_params
-    chemin = _fichier_du_travail(request.app.state.travaux, p["id"], p["dossier"], p["nom"])
-    telecharger = request.query_params.get("telecharger") is not None
-    entetes = {}
+    dossier = request.app.state.donnees.dossier_toile(_ident(request))
+    if (not mt.MOTIF_ID.match(p["noeud"]) or not MOTIF_EMPREINTE.match(p["empreinte"])
+            or not MOTIF_NOM_FICHIER.match(p["fichier"])):
+        raise HTTPException(404, "fichier inconnu")
+    chemin = dossier / "resultats" / p["noeud"] / p["empreinte"] / p["fichier"]
+    if not chemin.is_file():
+        raise HTTPException(404, "fichier inconnu")
+    return chemin
+
+
+def _entetes_fichier(chemin):
     if chemin.suffix == ".svg":  # un SVG ouvert directement ne doit rien exécuter
-        entetes["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
-    return FileResponse(chemin, filename=chemin.name if telecharger else None, headers=entetes)
+        return {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"}
+    return {}
 
 
-async def route_entree(request):
-    chemin = request.app.state.travaux.chemin(request.path_params["id"]) / "entree.png"
-    return FileResponse(chemin)
+async def route_fichier(request):
+    chemin = _fichier_resultat(request)
+    telecharger = request.query_params.get("telecharger") is not None
+    # un résultat ne change jamais : son chemin contient son empreinte
+    return FileResponse(chemin, filename=chemin.name if telecharger else None,
+                        headers={**_entetes_fichier(chemin), "Cache-Control": "max-age=31536000, immutable"})
+
+
+async def route_ancien(request):
+    """Fichier figé de l'ancien pipeline (travail converti)."""
+    dossier = request.app.state.donnees.dossier_toile(_ident(request)) / "ancien"
+    nom = request.path_params["fichier"]
+    if not MOTIF_NOM_FICHIER.match(nom) or not (dossier / nom).is_file():
+        raise HTTPException(404, "fichier inconnu")
+    telecharger = request.query_params.get("telecharger") is not None
+    return FileResponse(dossier / nom, filename=nom if telecharger else None, headers=_entetes_fichier(dossier / nom))
+
+
+def _miniature(source, cache, taille):
+    if not cache.is_file() or cache.stat().st_mtime < source.stat().st_mtime:
+        cache.parent.mkdir(exist_ok=True)
+        with Image.open(source) as img:
+            if img.mode.startswith("I"):  # PNG 16 bits (luminosité)
+                img = img.point(lambda v: v * (1 / 256)).convert("L")
+            elif img.mode not in ("RGB", "RGBA", "L", "LA"):
+                img = img.convert("RGBA")
+            img.thumbnail((taille, taille))
+            img.save(cache, optimize=True)
 
 
 async def route_miniature(request):
-    """PNG réduit (mis en cache) d'une image produite par une étape, ou de
-    l'image d'entrée si dossier = "entree". Paramètre ?taille= (px)."""
-    travaux = request.app.state.travaux
-    p = request.path_params
+    """PNG réduit (mis en cache) d'une image produite par un nœud. ?taille= (px)."""
+    source = _fichier_resultat(request)
     try:
-        taille = max(64, min(TAILLE_MINIATURE_MAX, int(request.query_params.get("taille", "400"))))
+        taille = max(32, min(TAILLE_MINIATURE_MAX, int(request.query_params.get("taille", "400"))))
     except ValueError:
-        raise HTTPException(400, "taille invalide")
-    if p["dossier"] == "entree":
-        source = travaux.chemin(p["id"]) / "entree.png"
-    else:
-        source = _fichier_du_travail(travaux, p["id"], p["dossier"], p["nom"])
-    if source.suffix.lower() != ".png":
-        raise HTTPException(404, "miniature disponible pour les PNG uniquement")
-    cache = travaux.chemin(p["id"]) / ".miniatures" / f"{p['dossier']}-{p['nom']}-{taille}.png"
-
-    def fabriquer():
-        if not cache.is_file() or cache.stat().st_mtime < source.stat().st_mtime:
-            cache.parent.mkdir(exist_ok=True)
-            with Image.open(source) as img:
-                img.thumbnail((taille, taille))
-                img.save(cache, optimize=True)
-    await run_in_threadpool(fabriquer)
-    return FileResponse(cache, headers={"Cache-Control": "no-cache"})
+        raise HTTPException(400, "taille invalide") from None
+    if source.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+        raise HTTPException(404, "miniature disponible pour les images uniquement")
+    p = request.path_params
+    cache = source.parents[3] / ".miniatures" / f"{p['noeud']}-{p['empreinte']}-{p['fichier']}-{taille}.png"
+    await run_in_threadpool(_miniature, source, cache, taille)
+    return FileResponse(cache, headers={"Cache-Control": "max-age=31536000, immutable"})
 
 
 async def route_zip_gcode(request):
-    travaux = request.app.state.travaux
-    id_travail = request.path_params["id"]
-    dossier = travaux.chemin(id_travail)
-    dossier_gcode = dossier / dossier_de(mode_du_travail(travaux.lire_etat(id_travail)), "gcode")
-    gcodes = sorted(dossier_gcode.glob("*.gcode")) if dossier_gcode.is_dir() else []
+    """G-code du résultat à jour (ou le plus récent) d'un nœud : ?noeud=id."""
+    donnees = request.app.state.donnees
+    ident = _ident(request)
+    noeud = request.query_params.get("noeud", "")
+    toile = donnees.lire(ident)
+    if noeud not in toile["noeuds"]:
+        raise HTTPException(404, "nœud inconnu")
+    etat = (await run_in_threadpool(execution.etats, toile, donnees.dossier_toile(ident), donnees.env))[noeud]
+    resultat = etat["resultat"]
+    gcodes = (resultat or {}).get("sorties", {}).get("gcode", [])
     if not gcodes:
-        raise HTTPException(404, "aucun G-code pour ce travail")
+        raise HTTPException(404, "aucun G-code pour ce nœud")
 
     def compresser():
         tampon = io.BytesIO()
         with zipfile.ZipFile(tampon, "w", zipfile.ZIP_DEFLATED) as archive:
-            for fichier in gcodes:
-                archive.write(fichier, fichier.name)
-            if (dossier / "parametres.json").is_file():
-                archive.write(dossier / "parametres.json", "parametres.json")
+            for calque in gcodes:
+                archive.write(Path(resultat["dossier"]) / calque["fichier"], calque["fichier"])
+            archive.writestr("toile.json", json.dumps(toile, ensure_ascii=False, indent=1))
         return tampon.getvalue()
     contenu = await run_in_threadpool(compresser)
-    nom = f"gcode-{id_travail}.zip"
+    nom = re.sub(r"[^A-Za-z0-9_.-]+", "_", toile["nom"] or ident).strip("_") or ident
     return Response(contenu, media_type="application/zip",
-                    headers={"Content-Disposition": f'attachment; filename="{nom}"'})
-
-
-async def route_journal_brut(request):
-    chemin = request.app.state.travaux.chemin(request.path_params["id"]) / "journal.txt"
-    if not chemin.is_file():
-        raise HTTPException(404, "pas encore de journal")
-    return FileResponse(chemin, media_type="text/plain; charset=utf-8")
+                    headers={"Content-Disposition": f'attachment; filename="gcode-{nom}.zip"'})
 
 
 async def erreur_http(request, exc):
@@ -714,56 +768,71 @@ async def erreur_http(request, exc):
 # ---------------------------------------------------------------------------
 # Application
 # ---------------------------------------------------------------------------
-def creer_app(dossier_travaux=RACINE / "travaux"):
-    """Construit l'application Starlette (utilisée aussi par les tests)."""
-    travaux = Travaux(dossier_travaux)
+def creer_app(dossier_donnees=None, local=False, hotes=None):
+    """Construit l'application (utilisée aussi par les tests). `local`
+    autorise les connexions de la machine elle-même ; `hotes`, s'il est
+    donné, est la liste des noms d'hôte acceptés (en-tête Host)."""
+    donnees = Donnees(dossier_donnees)
+    calculs = Calculs(donnees)
 
     @contextlib.asynccontextmanager
     async def cycle_de_vie(app):
-        travaux.file = asyncio.Queue()
-        travaux.marquer_interrompus()
-        tache = asyncio.create_task(travaux.executeur())
-        app.state.travaux = travaux
+        calculs.file = asyncio.Queue()
+        calculs.marquer_interrompus()
+        tache = asyncio.create_task(calculs.executeur())
+        app.state.donnees = donnees
+        app.state.calculs = calculs
         yield
         tache.cancel()
-        for processus in list(travaux.processus.values()):
+        for processus in list(calculs.processus.values()):
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(processus.pid, signal.SIGKILL)
-        travaux.marquer_interrompus()
+        calculs.marquer_interrompus()
 
-    id_ = "{id:str}"
+    t = "{toile:str}"
     routes = [
-        Route("/api/parametres", route_parametres),
+        Route("/api/catalogue", route_catalogue),
         Route("/api/version", route_version),
-        Route("/api/travaux", route_liste, methods=["GET"]),
-        Route("/api/travaux", route_creer, methods=["POST"], max_body_size=TAILLE_MAX_ENVOI),
-        Route(f"/api/travaux/{id_}", route_travail, methods=["GET"]),
-        Route(f"/api/travaux/{id_}", route_supprimer, methods=["DELETE"]),
-        Route(f"/api/travaux/{id_}/executer", route_executer, methods=["POST"], max_body_size=64 * 1024),
-        Route(f"/api/travaux/{id_}/annuler", route_annuler, methods=["POST"]),
-        Route(f"/api/travaux/{id_}/journal", route_journal),
-        Route(f"/api/travaux/{id_}/journal.txt", route_journal_brut),
-        Route(f"/api/travaux/{id_}/entree.png", route_entree),
-        Route(f"/api/travaux/{id_}/gcode.zip", route_zip_gcode),
-        Route(f"/api/travaux/{id_}/fichiers/{{dossier:str}}/{{nom:str}}", route_fichier),
-        Route(f"/api/travaux/{id_}/miniatures/{{dossier:str}}/{{nom:str}}", route_miniature),
-        Mount("/", FichiersPage(directory=RACINE / "web", html=True)),
+        Route("/api/bibliotheque", route_bibliotheque, methods=["GET"]),
+        Route("/api/bibliotheque", route_bibliotheque_ajouter, methods=["POST"]),
+        Route("/api/bibliotheque/{image:str}", route_bibliotheque_supprimer, methods=["DELETE"]),
+        Route("/api/bibliotheque/{image:str}/image", route_bibliotheque_image),
+        Route("/api/bibliotheque/{image:str}/vignette", route_bibliotheque_vignette),
+        Route("/api/toiles", route_toiles, methods=["GET"]),
+        Route("/api/toiles", route_toile_creer, methods=["POST"]),
+        Route(f"/api/toiles/{t}", route_toile, methods=["GET"]),
+        Route(f"/api/toiles/{t}", route_toile_enregistrer, methods=["PUT"]),
+        Route(f"/api/toiles/{t}", route_toile_supprimer, methods=["DELETE"]),
+        Route(f"/api/toiles/{t}/executer", route_executer, methods=["POST"]),
+        Route(f"/api/toiles/{t}/annuler", route_annuler, methods=["POST"]),
+        Route(f"/api/toiles/{t}/evenements", route_evenements),
+        Route(f"/api/toiles/{t}/journal.txt", route_journal_brut),
+        Route(f"/api/toiles/{t}/gcode.zip", route_zip_gcode),
+        Route(f"/api/toiles/{t}/ancien/{{fichier:str}}", route_ancien),
+        Route(f"/api/toiles/{t}/resultats/{{noeud:str}}/{{empreinte:str}}/{{fichier:str}}", route_fichier),
+        Route(f"/api/toiles/{t}/miniatures/{{noeud:str}}/{{empreinte:str}}/{{fichier:str}}", route_miniature),
+        Mount("/", FichiersPage(directory=DOSSIER_WEB, html=True)),
     ]
-    return Starlette(routes=routes, lifespan=cycle_de_vie,
-                     exception_handlers={HTTPException: erreur_http})
+    app = Starlette(routes=routes, lifespan=cycle_de_vie, exception_handlers={HTTPException: erreur_http})
+    app.add_middleware(Securite, local=local, hotes=hotes)
+    return app
 
 
 def main():
     import uvicorn
-    parser = argparse.ArgumentParser(description="Interface web de bitmap2vector2gcode")
-    parser.add_argument("--hote", default="127.0.0.1",
-                        help="adresse d'écoute (défaut : 127.0.0.1, exposer avec tailscale serve)")
+    parser = argparse.ArgumentParser(description="Interface web d'img2svg2gcode (toile à nœuds)")
+    parser.add_argument("--hote", default="127.0.0.1", help="adresse d'écoute (défaut : 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8765, help="port (défaut : 8765)")
-    parser.add_argument("--dossier-travaux", default=str(RACINE / "travaux"),
-                        help="dossier où sont rangés les travaux (défaut : ./travaux)")
+    parser.add_argument("--donnees", help="dossier des données (défaut : ~/.local/share/img2svg2gcode)")
+    parser.add_argument("--hotes", help="noms d'hôte acceptés en plus de l'adresse d'écoute, séparés par "
+                                        "des virgules (ex. un nom MagicDNS)")
     args = parser.parse_args()
-    print(f"🌐 interface web : http://{args.hote}:{args.port}  (travaux dans {args.dossier_travaux})")
-    uvicorn.run(creer_app(args.dossier_travaux), host=args.hote, port=args.port, log_level="warning")
+    local = ipaddress.ip_address(args.hote).is_loopback if re.match(r"^[0-9a-f.:]+$", args.hote) else False
+    hotes = {f"{args.hote}:{args.port}", f"localhost:{args.port}", f"127.0.0.1:{args.port}"}
+    hotes |= {h.strip() for h in (args.hotes or os.environ.get("IMG2SVG2GCODE_HOTES", "")).split(",") if h.strip()}
+    app = creer_app(args.donnees, local=local, hotes=hotes)
+    print(f"🌐 interface web : http://{args.hote}:{args.port}  (données dans {Donnees(args.donnees).racine})")
+    uvicorn.run(app, host=args.hote, port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":

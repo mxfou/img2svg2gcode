@@ -1140,6 +1140,38 @@ def commande_executer(args):
     print("✅ terminé")
 
 
+def commande_noeud(args):
+    """Exécute un seul nœud d'après le plan figé par le serveur (plan.json :
+    cliché de la toile et empreintes) ; ses entrées doivent être calculées."""
+    import traceback
+    from moteur import execution
+    donnees = _donnees(args)
+    with open(args.plan, encoding="utf-8") as f:
+        plan = json.load(f)
+    try:
+        sortie = execution.executer_noeud(plan["toile"], donnees.dossier_toile(args.toile), donnees.env,
+                                          args.noeud, plan["empreintes"])
+    except ValueError as e:
+        print(f"⚠️  {e}", file=sys.stderr)
+        sys.exit(1)
+    except Exception:
+        traceback.print_exc()
+        sys.exit(1)
+    for message in sortie["avertissements"]:
+        print(f"⚠️  {message}")
+    print(f"   terminé en {sortie['duree']:g} s")
+
+
+def commande_convertir(args):
+    """Convertit les travaux de l'ancienne interface en toiles."""
+    from moteur import conversion
+    rapport = conversion.convertir(args.travaux, _donnees(args), a_blanc=args.a_blanc, refaire=args.refaire)
+    erreurs = [e for e in rapport if e.get("erreur")]
+    print(f"{len(rapport)} travaux, {len(erreurs)} en erreur" + (" (à blanc : rien n'a été écrit)" if args.a_blanc else ""))
+    if erreurs:
+        sys.exit(1)
+
+
 def commande_catalogue_gmic(args):
     """Régénère le catalogue des filtres G'MIC (après une mise à jour de la stdlib)."""
     from moteur.noeuds import gmic
@@ -1170,6 +1202,20 @@ def ajouter_commandes_toile(sub):
     p.add_argument("--forcer", action="store_true", help="recalcule le nœud même s'il est à jour")
     p.add_argument("--donnees", help="dossier des données (toiles et bibliothèque)")
     p.set_defaults(func=commande_executer)
+
+    p = sub.add_parser("noeud", help="exécute un nœud d'après un plan (utilisé par l'interface web)")
+    p.add_argument("toile", help="identifiant de la toile")
+    p.add_argument("noeud", help="identifiant du nœud")
+    p.add_argument("--plan", required=True, help="plan.json écrit par le serveur")
+    p.add_argument("--donnees", help="dossier des données (toiles et bibliothèque)")
+    p.set_defaults(func=commande_noeud)
+
+    p = sub.add_parser("convertir", help="convertit les travaux de l'ancienne interface en toiles")
+    p.add_argument("--travaux", required=True, help="dossier des anciens travaux")
+    p.add_argument("--donnees", help="dossier des données (toiles et bibliothèque)")
+    p.add_argument("--a-blanc", action="store_true", help="n'écrit rien, affiche seulement le rapport")
+    p.add_argument("--refaire", action="store_true", help="reconvertit aussi les travaux déjà convertis")
+    p.set_defaults(func=commande_convertir)
 
     p = sub.add_parser("catalogue-gmic", help="régénère le catalogue des filtres G'MIC")
     p.set_defaults(func=commande_catalogue_gmic)

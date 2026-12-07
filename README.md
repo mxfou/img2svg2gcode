@@ -4,6 +4,8 @@ Pipeline Python qui transforme une **image bitmap** (photo, JPG/PNG/BMP) en **G-
 
 Le résultat est une reproduction artistique de l'image sous forme de **gravure tramée** en quatre couleurs (cyan, magenta, jaune, noir).
 
+Un second mode, **couleurs**, sépare l'image en aplats d'une **palette de stylos** quelconque (trouvée automatiquement ou imposée) au lieu de CMJN : voir la section *Mode couleurs* plus bas.
+
 ---
 
 ## 🎨 Principe général
@@ -42,6 +44,19 @@ image source
 ```
 
 À la sortie : **4 fichiers G-code** (`black.gcode`, `cyan.gcode`, `magenta.gcode`, `yellow.gcode`), un par stylo, ainsi qu'un **aperçu visuel** du résultat avant tracé.
+
+En mode couleurs, le pipeline compte aussi 8 étapes (de la 3 à la 8, mêmes numéros de dossiers qu'en CMJN) :
+
+```
+1-couleurs  → palette (k-means ou imposée) + papier, aplats, carte de densité par couleur
+2-normalize → normalisation locale de chaque couleur (fx_normalize_local)
+3-engrave   → gravure de chaque couleur (fx_engrave)
+4-dither    → tramage noir et blanc (fx_ditheredbw, sans déformation)
+5-vector    → vectorisation par autotrace (lignes médianes)
+6-resize    → comme en CMJN
+7-gcode     → un fichier par stylo : couleur1_382e4e.gcode, couleur2_63634d.gcode…
+8-preview   → aperçu de chaque couleur + composition
+```
 
 ---
 
@@ -84,6 +99,11 @@ Sur Raspberry Pi (aarch64), `pyautotrace` n'a pas de wheel précompilée : `uv s
 
 ```bash
 uv run cli.py --help
+uv run cli.py tout -e photo.jpg -s ./resultat --largeur-mm 200                    # mode CMJN
+uv run cli.py tout --mode couleurs -e photo.jpg -s ./resultat --largeur-mm 200    # palette automatique
+uv run cli.py separer --mode couleurs -e photo.jpg -s ./resultat \
+    --couleurs-palette "#1e1814,#806143,#0279c4,#3e4108"                         # palette imposée
+uv run cli.py normaliser --mode couleurs -s ./resultat --norm-amplitude 1.5       # étape 2 seule (0 : sans)
 ```
 ### Lancement de l'interface graphique
 
@@ -103,16 +123,17 @@ uv run web.py --port 9000 --dossier-travaux ~/travaux
 Même couverture que l'interface graphique, depuis un navigateur (ordinateur ou téléphone) :
 
 - envoi d'une image par glisser-déposer ou sélection, avec réduction optionnelle des grandes images (côté le plus long à 1000, 1500, 2000 ou 3000 px, 2000 par défaut) ;
+- choix du mode à l'envoi, par deux cartes illustrées : CMJN ou couleurs (palette de stylos, modifiable couleur par couleur) ;
 - tous les paramètres, étape par étape, avec la taille du dessin (largeur, hauteur et facteur synchronisés) et les options de l'aperçu ;
 - pipeline complet ou une seule étape, avec le journal et la progression en direct, et un bouton pour annuler ;
-- aperçu CMJN, images intermédiaires de chaque étape, téléchargement du G-code en zip ;
+- aperçu des couleurs superposées, images intermédiaires de chaque étape, téléchargement du G-code en zip ;
 - historique des travaux.
 
 **Pourquoi réduire ?** Les étapes 1 à 5 travaillent pixel par pixel : sur le Raspberry Pi 5, une photo de téléphone de 12,5 Mpx (3072 × 4080) a pris 19 minutes, dont 15 pour la gravure, contre moins de 2 minutes pour une image de 1 Mpx. Mais la réduction change aussi le rendu : l'espacement des hachures de la gravure est fixé en pixels, donc à taille de dessin égale (en mm), une image plus petite donne des traits plus espacés.
 
 Après une mise à jour du serveur, une page restée ouverte le détecte (empreinte des fichiers de `web/`, vérifiée à chaque navigation, au retour sur l'onglet et avant chaque envoi) et se recharge d'elle-même ; si des réglages modifiés n'ont pas encore été lancés, elle affiche un message au lieu de les perdre.
 
-Chaque image envoyée crée un *travail* : un dossier dans `travaux/` (ignoré par git) qui contient l'image, les paramètres (`parametres.json`), le journal et les sous-dossiers `1-cmyk` à `8-preview`. Les calculs passent par une file d'attente et s'exécutent un par un, chacun dans un processus qui lance `cli.py`.
+Chaque image envoyée crée un *travail* : un dossier dans `travaux/` (ignoré par git) qui contient l'image, les paramètres (`parametres.json`), le journal et les sous-dossiers `1-cmyk` à `8-preview` (`1-couleurs` à `8-preview` en mode couleurs). Les calculs passent par une file d'attente et s'exécutent un par un, chacun dans un processus qui lance `cli.py`.
 
 #### Accès depuis le tailnet (Tailscale)
 
@@ -237,7 +258,7 @@ Ces fichiers sont utilisés par l'étape 7 pour décider quand lever l'outil.
 
 | Paramètre | Description | Défaut |
 |---|---|---|
-| hauteur de déplacement à vide (mm) | Z lorsque l'outil se déplace sans tracer | 3 |
+| hauteur de déplacement à vide (mm) | Z lorsque l'outil se déplace sans tracer | 2 |
 | hauteur d'écriture (mm) | Z lorsque l'outil trace | -2 |
 | inverser l'axe Y (`--inverser-y`) | Y vers le haut, origine en bas à gauche (convention CNC) | non |
 
@@ -264,6 +285,49 @@ L'option `afficher_deplacements` est particulièrement utile pour **vérifier vi
 Par défaut, le G-code garde la convention SVG utilisée tout au long du pipeline (origine en haut à gauche, Y vers le bas). Si votre machine attend la convention CNC classique (Y vers le haut), le dessin sortirait **retourné verticalement** : activez alors l'option d'inversion (`--inverser-y` en ligne de commande, `"gcode_inverser_y": true` dans un fichier de config, ou la case à cocher du panneau G-code). Chaque Y devient `hauteur - Y` et le fichier commence par le commentaire `; axe Y inverse : origine en bas a gauche (convention CNC)`.
 
 La prévisualisation détecte ce commentaire et affiche toujours le dessin à l'endroit.
+
+---
+
+## 🖍️ Mode couleurs (palette de stylos)
+
+Au lieu des 4 encres CMJN, l'image est séparée en **aplats** d'une palette : chaque pixel va à la couleur la plus proche (distance dans l'espace Lab, illuminant D65), ou au **papier** (blanc, jamais tracé). Pas de découpage par intensité : chaque couleur est gravée une seule fois.
+
+### 1. Séparation en couleurs
+
+| Paramètre | Description | Défaut |
+|---|---|---|
+| palette | couleurs des stylos (`#rrggbb`, 12 au plus) ; vide = palette automatique | vide |
+| nombre de couleurs | taille de la palette automatique (k-means, `colormap` de G'MIC) | 5 |
+| lissage avant séparation | écart type (px) du lissage bilatéral, qui évite les petits îlots de couleur | 2 |
+| agrandissement | agrandit l'image (×1 à ×3, interpolation de Lanczos de G'MIC) avant la séparation | 1 |
+
+**Agrandissement.** La gravure espace ses hachures d'un nombre fixe de pixels : une petite image étirée sur un grand dessin donne peu de traits. Agrandie ×2, elle en donne environ deux fois plus, plus fins (sur un pont de 783 px dessiné sur 290 mm : 42 m de tracé au lieu de 25). La taille du dessin en mm ne change pas : l'étape de redimensionnement compense l'agrandissement, noté dans `palette.json`. En contrepartie, les étapes 2 à 5 prennent environ 4 fois plus de temps à ×2, et l'image agrandie est plafonnée à 25 Mpx. Lanczos suffit : le réseau de neurones de G'MIC (`scale2x_cnn`) donne une image agrandie plus nette, mais le même tracé final après la gravure, pour plusieurs minutes de calcul au lieu d'une seconde.
+
+Dans l'interface web, *reprendre la palette trouvée* copie la palette de la dernière séparation : on peut alors ajuster chaque couleur à ses stylos et relancer.
+
+Dans sa zone, la densité d'une couleur vaut `(100 - L) / (100 - L_ref)`, bornée à [0, 1], où `L_ref` est la luminosité des 2 % de pixels les plus foncés de la zone : un pixel blanc ne reçoit pas d'encre, les plus foncés en reçoivent le maximum. Le dossier contient aussi `aplats.png` (l'image en aplats de la palette), `luminosite.png` (la luminosité L, en 16 bits, pour l'étape suivante) et `palette.json` (couleurs, part de l'image et `L_ref` de chacune).
+
+### 2. Normalisation locale
+
+`fx_normalize_local`, avec les réglages de l'étape 1 du mode CMJN : amplitude (4,32), rayon (11 px) et lissage moyen (8,68). Il étire le contraste de chaque voisinage, ce qui fait ressortir les détails là où la densité varie peu. **Amplitude 0 : pas de normalisation**, les cartes de la séparation passent telles quelles.
+
+Le filtre travaille sur la densité de la couleur calculée sur toute l'image, `(100 - L) / (100 - L_ref)`, comme sur un canal CMJN ; la zone de la couleur est appliquée ensuite, et le papier reste blanc. Appliqué à la carte de la séparation, où chaque zone est entourée de papier blanc, il étirait tout le voisinage des bords jusqu'au noir : un tiers à la moitié de chaque zone saturée, que la gravure laisse vide (elle supprime les zones plates). Il en reste un peu dans les zones très foncées : sur le pont, l'intérieur de l'arche noire de gauche n'est plus hachuré, dès l'amplitude 1,5.
+
+Rayon et lissages sont en pixels de l'image d'origine : avec l'agrandissement, ils sont multipliés d'autant (×2 : rayon de 22 px), pour garder le même effet sur le dessin.
+
+### 3. Gravure
+
+`fx_engrave`, comme l'étape 3 du mode CMJN, avec plus de réglages : épaisseur des traits (0,48), densité des hachures (50), cohérence (18 : à quel point les traits suivent les formes), seuil de hachurage (40 %) et aire minimale des traits (5).
+
+### 4. Tramage
+
+`fx_ditheredbw` seul (sans le `deform` du mode CMJN) : luminosité (-7,8 %), contraste (100 %) et gamma (-9,4 %). Avec un contraste de 100 %, le tramage revient à un seuil que la luminosité déplace.
+
+### 5 à 8. Vectorisation, redimensionnement, G-code, prévisualisation
+
+Identiques aux mêmes étapes du mode CMJN, à une différence près : la **longueur minimale des traits** vaut **1 mm** par défaut (et peut descendre à 0). Le nettoyage porte sur chaque segment produit par AutoTrace, qui découpe ses traits en morceaux d'environ 2 mm : à 5 mm, environ 90 % du dessin disparaissait.
+
+Chaque fichier porte sa couleur dans son nom, `couleur<n>_<rrggbb>` (par exemple `couleur2_63634d.gcode` : stylo n° 2, couleur `#63634d`), de la séparation jusqu'au G-code ; la prévisualisation y lit la couleur de chaque tracé.
 
 ---
 
@@ -348,7 +412,7 @@ Pour chaque couleur :
 
 ```
 .
-├── img_process.py    ← logique du pipeline (8 étapes)
+├── img_process.py    ← logique du pipeline (8 étapes en CMJN, 7 en mode couleurs)
 ├── main.py           ← interface graphique (guizero)
 ├── web.py            ← interface web : serveur Starlette (API + file d'exécution)
 ├── web/              ← interface web : page HTML/CSS/JS, sans dépendance

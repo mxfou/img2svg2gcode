@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 import signal
 import time
 import zipfile
@@ -33,8 +34,8 @@ def client(tmp_path):
         yield c
 
 
-def _creer(client, contenu=None, nom="mon pont.png"):
-    reponse = client.post("/api/travaux", content=contenu or _png(),
+def _creer(client, contenu=None, nom="mon pont.png", mode=None):
+    reponse = client.post("/api/travaux" + (f"?mode={mode}" if mode else ""), content=contenu or _png(),
                           headers={"X-Nom-Fichier": "mon%20pont.png" if nom == "mon pont.png" else nom})
     assert reponse.status_code == 201, reponse.text
     return reponse.json()
@@ -53,25 +54,54 @@ def _attendre(client, id_travail, delai=180):
 # --- paramètres et validation ---------------------------------------------------
 def test_parametres_par_defaut_alignes_sur_la_cli(client):
     donnees = client.get("/api/parametres").json()
-    assert {p["cle"]: p["defaut"] for p in donnees["parametres"]} == cli.DEFAUTS
-    assert [e["dossier"] for e in donnees["etapes"]] == web.DOSSIERS_ETAPES
+    assert set(donnees["modes"]) == set(cli.MODES) and donnees["mode_defaut"] == "cmjn"
+    for mode, infos in donnees["modes"].items():
+        assert {p["cle"]: p["defaut"] for p in infos["parametres"]} == cli.DEFAUTS_PAR_MODE[mode]
+        assert [(e["commande"], e["dossier"]) for e in infos["etapes"]] == [e[:2] for e in cli.PIPELINES[mode]]
+    assert [e["dossier"] for e in donnees["modes"]["cmjn"]["etapes"]] == web.DOSSIERS_ETAPES[:8]
 
 
 def test_valider_parametres():
     assert web.valider_parametres({}) == cli.DEFAUTS
     assert web.valider_parametres({"decouper_nombre": 3.0})["decouper_nombre"] == 3
     for mauvais in [{"decouper_nombre": 11}, {"decouper_nombre": 2.5}, {"norm_rayon": "5"},
-                    {"gcode_inverser_y": 1}, {"graver_rayon": True}, {"inconnu": 1}, [1, 2]]:
+                    {"gcode_inverser_y": 1}, {"graver_rayon": True}, {"inconnu": 1}, [1, 2],
+                    {"couleurs_nombre": 4}]:  # paramètre du mode couleurs
         with pytest.raises(web.HTTPException) as erreur:
             web.valider_parametres(mauvais)
         assert erreur.value.status_code == 400
 
 
+def test_valider_parametres_mode_couleurs():
+    assert web.valider_parametres({}, "couleurs") == cli.DEFAUTS_COULEURS
+    valides = web.valider_parametres({"couleurs_palette": ["#1E1814", "#0279c4"]}, "couleurs")
+    assert valides["couleurs_palette"] == ["#1e1814", "#0279c4"]
+    assert web.valider_parametres({"redimensionner_taille_nettoyage": 0}, "couleurs")["redimensionner_taille_nettoyage"] == 0
+    for mauvais in [{"couleurs_palette": "#1e1814"}, {"couleurs_palette": ["rouge"]}, {"couleurs_palette": ["#12345"]},
+                    {"couleurs_palette": ["#000000"] * 13}, {"couleurs_palette": [1]},
+                    {"couleurs_nombre": 1}, {"decouper_nombre": 5}]:  # paramètre du mode CMJN
+        with pytest.raises(web.HTTPException) as erreur:
+            web.valider_parametres(mauvais, "couleurs")
+        assert erreur.value.status_code == 400, mauvais
+
+
 # --- création de travaux ----------------------------------------------------------
+def test_parametres_ajoutes_depuis_la_creation(client):
+    """Travail créé avant l'ajout d'un réglage : la page le reçoit avec sa
+    valeur par défaut, et garde les valeurs choisies."""
+    infos = _creer(client, mode="couleurs")
+    chemin = client.app.state.travaux.chemin(infos["id"]) / "etat.json"
+    etat = json.loads(chemin.read_text())
+    etat["parametres"] = {"couleurs_nombre": 7}
+    chemin.write_text(json.dumps(etat))
+    parametres = client.get(f"/api/travaux/{infos['id']}").json()["parametres"]
+    assert parametres == {**cli.DEFAUTS_COULEURS, "couleurs_nombre": 7}
+
+
 def test_creation_travail(client):
     infos = _creer(client, _png(mode="RGBA"))
     assert (infos["nom"], infos["largeur_px"], infos["hauteur_px"]) == ("mon pont.png", 240, 120)
-    assert infos["execution"] is None and infos["parametres"] == cli.DEFAUTS
+    assert infos["execution"] is None and infos["parametres"] == cli.DEFAUTS and infos["mode"] == "cmjn"
     entree = Image.open(io.BytesIO(client.get(f"/api/travaux/{infos['id']}/entree.png").content))
     assert entree.mode == "RGB"  # transparence aplatie sur blanc
     liste = client.get("/api/travaux").json()
@@ -148,7 +178,7 @@ def test_pipeline_complet(client):
     infos = client.get(f"/api/travaux/{id_travail}").json()
     assert infos["parametres"]["previsualiser_dpi"] == 50
     assert infos["execution"]["etape"] == 8  # progression aussi connue hors du flux SSE
-    assert set(web.DOSSIERS_ETAPES) <= set(infos["fichiers"])
+    assert set(infos["fichiers"]) == {dossier for _, dossier, _ in cli.PIPELINES["cmjn"]}
     assert "compose.png" in infos["fichiers"]["8-preview"]
     gcodes = infos["fichiers"]["7-gcode"]
     assert gcodes
@@ -219,6 +249,54 @@ def test_travaux_interrompus_au_redemarrage(tmp_path):
     etat_json.write_text(json.dumps(etat))
     with TestClient(web.creer_app(tmp_path / "travaux")) as client:
         assert client.get(f"/api/travaux/{id_travail}").json()["execution"]["etat"] == "interrompu"
+
+
+def test_pipeline_mode_couleurs(client):
+    assert client.post("/api/travaux?mode=aquarelle", content=_png()).status_code == 400
+    infos = _creer(client, mode="couleurs")
+    id_travail = infos["id"]
+    assert infos["mode"] == "couleurs" and infos["parametres"] == cli.DEFAUTS_COULEURS
+    assert client.get("/api/travaux").json()[0]["mode"] == "couleurs"
+    url = f"/api/travaux/{id_travail}/executer"
+    assert client.post(url, json={"commande": "decouper"}).status_code == 400  # étape du mode CMJN
+    assert client.post(url, json={"commande": "tout", "parametres": {"decouper_nombre": 5}}).status_code == 400
+
+    # image agrandie ×2 avant séparation : le dessin garde sa taille (240 px × 1 mm/px au plus)
+    parametres = {"couleurs_nombre": 3, "couleurs_agrandissement": 2,
+                  "redimensionner_facteur_echelle": 1.0, "previsualiser_dpi": 50}
+    assert client.post(url, json={"commande": "tout", "parametres": parametres}).status_code == 202
+    infos = _attendre(client, id_travail)
+    assert infos["execution"]["etat"] == "termine" and infos["execution"]["etape"] == 8
+    journal = client.get(f"/api/travaux/{id_travail}/journal.txt").text
+    assert "[2/8] normalisation locale" in journal and "[4/8] tramage" in journal and "--mode" not in journal
+    assert "rayon 11 → 22 px" in journal  # normalisation à l'échelle de l'image agrandie
+    assert infos["fichiers"]["2-normalize"] == sorted(n for n in infos["fichiers"]["1-couleurs"]
+                                                       if n.startswith("couleur"))
+    separation = infos["fichiers"]["1-couleurs"]
+    couleurs = [n for n in separation if n.startswith("couleur")]
+    assert {"aplats.png", "palette.json"} <= set(separation) and 1 <= len(couleurs) <= 3
+    assert all(cli.img_process.MOTIF_NOM_COULEUR.match(n) for n in couleurs)
+    gcodes = infos["fichiers"]["7-gcode"]
+    assert gcodes and all(cli.img_process.rgb_de_nom(n) for n in gcodes)
+    assert "agrandissement ×2 (Lanczos) : 240×120 → 480×240 px" in journal
+    dossier = client.app.state.travaux.chemin(id_travail)
+    xs = [float(m) for n in gcodes for m in re.findall(r"^G1 X([0-9.]+)", (dossier / "7-gcode" / n).read_text(), re.M)]
+    assert 200 < max(xs) <= 240
+    assert "compose.png" in infos["fichiers"]["8-preview"]
+    assert not set(infos["fichiers"]) & {"1-cmyk", "2-cut", "4-deform"}
+    assert client.get("/api/travaux").json()[0]["apercu"] is True
+    archive = zipfile.ZipFile(io.BytesIO(client.get(f"/api/travaux/{id_travail}/gcode.zip").content))
+    assert sorted(archive.namelist()) == sorted(gcodes + ["parametres.json"])
+    palette = client.get(f"/api/travaux/{id_travail}/fichiers/1-couleurs/palette.json").json()
+    assert palette["automatique"] is True and len(palette["couleurs"]) == 3
+
+    # séparation seule, avec une palette imposée
+    client.post(url, json={"commande": "separer",
+                           "parametres": {**parametres, "couleurs_palette": ["#1e1814", "#0279c4"]}})
+    infos = _attendre(client, id_travail)
+    assert infos["execution"]["etat"] == "termine"
+    assert sorted(n for n in infos["fichiers"]["1-couleurs"] if n.startswith("couleur")) == \
+        ["couleur1_1e1814.png", "couleur2_0279c4.png"]
 
 
 # --- réduction à l'envoi ----------------------------------------------------------

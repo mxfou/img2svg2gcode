@@ -458,7 +458,7 @@ def construire_interface():
                                                grid=[0, 0])
     curseurs["gcode_hauteur_deplacement"] = Slider(boites_titre["gcode"], start=1, end=15,
                                                    grid=[1, 0], step=1, width=300)
-    valeurs_defaut_curseurs["gcode_hauteur_deplacement"] = 3
+    valeurs_defaut_curseurs["gcode_hauteur_deplacement"] = 2
     textes["gcode_hauteur_ecriture"] = Text(boites_titre["gcode"],
                                             text="hauteur de déplacement en écriture (mm)",
                                             grid=[0, 1])

@@ -17,7 +17,7 @@ import gmic, os, math
 from PIL import Image, ImageChops, ImageColor, ImageDraw
 from autotrace import Bitmap
 
-import svgpathtools, json, re
+import svgpathtools, json, re, shutil
 
 
 # ---------------------------------------------------------------------------
@@ -74,6 +74,42 @@ def _nb_workers(n_taches):
     """Nombre de workers : limité au nombre de tâches et au nombre de CPU."""
     cpu = os.cpu_count() or 1
     return max(1, min(cpu, n_taches))
+
+
+# ---------------------------------------------------------------------------
+# Mode « couleurs » : nommage des fichiers
+# ---------------------------------------------------------------------------
+# De la séparation jusqu'au G-code, chaque couleur a un fichier par étape,
+# nommé `couleur<n>_<rrggbb>` : numéro du stylo (à partir de 1) et sa couleur
+# en hexadécimal. Chaque fichier porte ainsi sa couleur, sans dépendre d'un
+# fichier d'une autre étape (prévisualisation, téléchargement du G-code).
+MOTIF_NOM_COULEUR = re.compile(r"^couleur(\d+)_([0-9a-f]{6})\.")
+
+# Taille maximale de l'image agrandie avant la séparation en couleurs (même
+# limite que l'image de travail de l'interface web : au-delà, des heures de calcul).
+PIXELS_MAX_AGRANDISSEMENT = 25_000_000
+
+# Lissage du voisinage (px) de `fx_normalize_local`, non exposé dans les
+# réglages : valeur trouvée expérimentalement pour le mode CMJN.
+NORMALISATION_LISSAGE_VOISINAGE = 27.12
+
+# Luminosité L (0 à 100) de l'image séparée, enregistrée en PNG 16 bits.
+FICHIER_LUMINOSITE = "luminosite.png"
+ECHELLE_LUMINOSITE = 655.35
+
+
+def nom_couleur(numero, rgb):
+    """Nom de fichier (sans extension) d'une couleur : `couleur2_49395d`."""
+    return f"couleur{numero}_{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
+
+
+def rgb_de_nom(nom_fichier):
+    """Couleur RGB d'un fichier nommé par `nom_couleur()`, ou None."""
+    correspondance = MOTIF_NOM_COULEUR.match(nom_fichier)
+    if not correspondance:
+        return None
+    hexa = correspondance.group(2)
+    return tuple(int(hexa[i:i + 2], 16) for i in (0, 2, 4))
 
 
 def _vectoriser_un_fichier(args):
@@ -160,6 +196,7 @@ def _rendre_couleur_etape8(args):
 # Un segment tel qu'écrit par _ecrire_svg_segments() : <path d="M x0,y0 L x1,y1" ...
 _MOTIF_SEGMENT_SVG = re.compile(r'<path d="M ([^,"]+),([^ "]+) L ([^,"]+),([^ "]+)"')
 _MOTIF_HAUTEUR_SVG = re.compile(r'<svg\b[^>]*?\sheight="([0-9.eE+-]+)')
+_MOTIF_LARGEUR_SVG = re.compile(r'<svg\b[^>]*?\swidth="([0-9.eE+-]+)')
 
 # Commentaire ajouté en tête du G-code quand l'axe Y est inversé ; la
 # prévisualisation s'en sert pour remettre le dessin à l'endroit. ASCII
@@ -483,12 +520,232 @@ def cmyk_negatif_normalisation(fichier_entree, dossier_sortie_global, amplitude,
     dossier_sortie = "1-cmyk"
     dossier_sortie_complet = os.path.join(dossier_sortie_global, dossier_sortie)
     _preparer_dossier_sortie(dossier_sortie_complet)
-    commande = f"rgb2cmyk split c negate fx_normalize_local {amplitude},{rayon},27.12,{lissage_moyen},1,12"
+    commande = (f"rgb2cmyk split c negate fx_normalize_local "
+                f"{amplitude},{rayon},{NORMALISATION_LISSAGE_VOISINAGE},{lissage_moyen},1,12")
     fichier_sortie = os.path.join(dossier_sortie_complet, "image.png")
     cmd = f"input {_gmic_chemin(fichier_entree)} {commande} output {_gmic_chemin(fichier_sortie)}"
     print("séparation des couleurs, négatif, normalisation")
     g.run(cmd)
     del g
+
+
+def _tableau(image):
+    """Image gmic-py en tableau numpy float32 (hauteur, largeur, canaux).
+    Pas `image.yxc`, qui convertit en uint8 : valeurs tronquées, et a/b
+    négatifs du Lab ramenés à 0."""
+    return image.to_numpy()[:, :, 0, :].transpose(1, 0, 2)
+
+
+def separer_couleurs(fichier_entree, dossier_sortie_global, nombre, lissage, palette=None,
+                     dossier_sortie="1-couleurs", agrandissement=1):
+    """
+    Étape 1 du mode couleurs : séparation de l'image en aplats de couleurs.
+
+    1. G'MIC : lissage bilatéral (optionnel), agrandissement (optionnel,
+       interpolation de Lanczos), passage en Lab, puis palette de
+       `nombre` couleurs trouvée par k-means (`colormap`), ou palette imposée
+       (les couleurs des stylos). Une entrée « papier » blanche est ajoutée à
+       la palette : les pixels qui en sont le plus proches ne sont pas tracés.
+       Chaque pixel est attribué à la couleur la plus proche (`index`).
+    2. Densité de chaque couleur dans sa zone : (100 - L) / (100 - L_ref),
+       bornée à [0, 1], où L_ref est la luminosité des 2 % de pixels les plus
+       foncés de la zone. Prendre la luminosité moyenne de la couleur ferait
+       saturer la moitié de la zone, que la gravure laisse ensuite vide.
+
+    Écrit dans `1-couleurs` :
+    - une carte de densité par couleur, `couleur<n>_<rrggbb>.png`, au format
+      de l'étape 1 du mode CMJN (sombre = encre) ; une couleur à laquelle
+      aucun pixel n'est attribué n'a pas de fichier ;
+    - `aplats.png` : l'image en aplats de la palette (papier en blanc) ;
+    - `luminosite.png` : la luminosité L (Lab) de l'image, en 16 bits
+      (L × `ECHELLE_LUMINOSITE`), que la normalisation utilise ;
+    - `palette.json` : les couleurs, leur part de l'image, leur luminosité
+      de référence L_ref, la part du papier, l'agrandissement appliqué et la
+      largeur de l'image d'origine (l'étape de redimensionnement s'en sert
+      pour garder la taille du dessin).
+
+    Agrandir l'image donne des hachures plus fines et plus nombreuses : la
+    gravure les espace d'un nombre fixe de pixels. Les étapes 2 à 5 prennent
+    alors le temps d'une image de cette taille (×2 : environ 4 fois plus).
+
+    Paramètres
+    ----------
+    fichier_entree : str
+        Image source.
+    dossier_sortie_global : str
+        Dossier racine où sera créé le sous-dossier de sortie.
+    nombre : int
+        Nombre de couleurs cherchées par k-means (ignoré si `palette`).
+    lissage : float
+        Écart type spatial (px) du lissage bilatéral ; 0 = pas de lissage.
+    palette : list[str] ou None
+        Couleurs imposées ("#rrggbb"). Vide ou None : palette automatique.
+    dossier_sortie : str
+        Sous-dossier écrit.
+    agrandissement : float
+        Facteur d'agrandissement de l'image (1 = taille d'origine), ramené
+        si besoin pour que l'image agrandie ne dépasse pas
+        `PIXELS_MAX_AGRANDISSEMENT`.
+    """
+    chemin_sortie = os.path.join(dossier_sortie_global, dossier_sortie)
+    _preparer_dossier_sortie(chemin_sortie)
+    imposee = [ImageColor.getrgb(c)[:3] for c in (palette or [])]
+    if imposee:
+        canaux = "^".join(",".join(str(c[i]) for c in imposee) for i in range(3))
+        commande_palette = f"({canaux}) rgb2lab. 1"
+        print(f"palette imposée de {len(imposee)} couleurs")
+    else:
+        commande_palette = f"+colormap. {int(nombre)},1,1"
+        print(f"recherche d'une palette de {int(nombre)} couleurs (k-means)")
+    # Bibliothèque intégrée à gmic-py, sans charger gmic_stdlib.gmic : le
+    # `colormap` de ce fichier échoue avec la version de G'MIC installée
+    # (« Unrecognized item '_0' »), et cette étape n'utilise pas de filtre fx_.
+    g = gmic.Gmic()
+    images = g.run(f"input {_gmic_chemin(fichier_entree)} to_rgb")
+    largeur, hauteur = images[0].width, images[0].height
+
+    # Lissage sur l'image d'origine (rayon en pixels d'origine), puis
+    # agrandissement de Lanczos (interpolation 6), borné à [0, 255] car
+    # Lanczos dépasse légèrement autour des contours.
+    lissage = float(lissage)
+    if lissage > 0:
+        g.run(f"bilateral {lissage},12", images)
+    agrandissement = max(1.0, float(agrandissement))
+    plafond = math.sqrt(PIXELS_MAX_AGRANDISSEMENT / (largeur * hauteur))
+    if agrandissement > plafond:
+        print(f"⚠️  agrandissement ×{agrandissement:g} ramené à ×{max(1.0, plafond):.2f} : "
+              f"l'image agrandie dépasserait {PIXELS_MAX_AGRANDISSEMENT // 1_000_000} Mpx")
+        agrandissement = max(1.0, plafond)
+    if agrandissement > 1:
+        nouvelle = (round(largeur * agrandissement), round(hauteur * agrandissement))
+        g.run(f"resize {nouvelle[0]},{nouvelle[1]},1,3,6 c 0,255", images)
+        print(f"agrandissement ×{agrandissement:g} (Lanczos) : {largeur}×{hauteur} → "
+              f"{nouvelle[0]}×{nouvelle[1]} px")
+
+    # Pile G'MIC : [0] RGB, [1] Lab, [2] palette Lab + papier, [3] index, [4] palette RGB.
+    # Lab avec l'illuminant D65 (argument 1) : le défaut de G'MIC (illuminant E)
+    # donne des valeurs extrêmes aux couleurs saturées (bleu pur : L=9.6,
+    # a=182, b=-155 au lieu de 32, 79, -108), et un bleu foncé y était plus
+    # proche du papier blanc que d'un stylo bleu.
+    g.run(f"+rgb2lab 1 {commande_palette} (100^0^0) a[-2,-1] x +index.. [-1],0,0 +lab2rgb[-2] 1", images)
+    luminosite = _tableau(images[1])[..., 0].copy()
+    index = _tableau(images[3])[..., 0].astype(np.intp)
+    palette_rgb = np.clip(np.rint(_tableau(images[4])[0]), 0, 255).astype(np.uint8)
+    del images, g
+    n = palette_rgb.shape[0] - 1  # la dernière entrée est le papier
+    if imposee:
+        palette_rgb[:n] = np.array(imposee, dtype=np.uint8)
+    palette_rgb[n] = (255, 255, 255)
+
+    Image.fromarray(palette_rgb[index]).save(os.path.join(chemin_sortie, "aplats.png"))
+    Image.fromarray(np.rint(np.clip(luminosite, 0, 100) * ECHELLE_LUMINOSITE).astype(np.uint16)).save(
+        os.path.join(chemin_sortie, FICHIER_LUMINOSITE))
+    total = index.size
+    infos = []
+    for k in range(n):
+        masque = index == k
+        rgb = tuple(int(v) for v in palette_rgb[k])
+        nom = nom_couleur(k + 1, rgb)
+        part = float(masque.sum()) / total
+        infos.append({"nom": nom, "hex": "#" + nom.split("_")[1], "part": round(part, 4)})
+        if not masque.any():
+            print(f"{nom} : aucun pixel, couleur ignorée")
+            continue
+        reference = float(np.percentile(luminosite[masque], 2))
+        infos[-1]["reference"] = round(reference, 3)
+        couverture = np.clip((100 - luminosite) / max(100 - reference, 1e-3), 0, 1) * masque
+        Image.fromarray((255 * (1 - couverture)).astype(np.uint8)).save(
+            os.path.join(chemin_sortie, f"{nom}.png"))
+        print(f"{nom} : {100 * part:.1f} % de l'image")
+    papier = float((index == n).sum()) / total
+    print(f"papier : {100 * papier:.1f} % de l'image")
+    with open(os.path.join(chemin_sortie, "palette.json"), "w", encoding="utf-8") as f:
+        json.dump({"automatique": not imposee, "couleurs": infos, "papier": round(papier, 4),
+                   "agrandissement": round(agrandissement, 4),
+                   "largeur_origine": largeur, "hauteur_origine": hauteur},
+                  f, indent=2, ensure_ascii=False)
+
+
+def normaliser_couleurs(dossier, amplitude, rayon, lissage_moyen, agrandissement=1,
+                        dossier_entree="1-couleurs", dossier_sortie="2-normalize"):
+    """
+    Étape 2 du mode couleurs : normalisation locale des cartes de densité.
+
+    Applique le filtre G'MIC `fx_normalize_local` de l'étape 1 du mode CMJN,
+    avec les mêmes réglages : il étire le contraste de chaque voisinage, ce
+    qui fait ressortir les détails là où la densité varie peu. Une amplitude
+    de 0 laisse les cartes inchangées.
+
+    Le filtre ne travaille pas sur la carte de la séparation, mais sur la
+    densité de la couleur calculée sur toute l'image, (100 - L) / (100 - L_ref)
+    à partir de `luminosite.png`, comme en CMJN où chaque canal couvre toute
+    l'image. Le masque de la couleur (sa zone dans la carte de la séparation)
+    est appliqué ensuite. Sur la carte masquée, le filtre voyait le papier
+    blanc au bord de chaque zone et étirait tout le voisinage jusqu'au noir :
+    un tiers à la moitié des zones saturées, que la gravure laisse vides.
+
+    Les distances (rayon, lissages) sont en pixels de l'image d'origine :
+    elles sont multipliées par l'agrandissement appliqué à la séparation,
+    pour que la normalisation garde le même effet sur le dessin.
+
+    Paramètres
+    ----------
+    dossier : str
+        Dossier racine du projet (contenant déjà le dossier d'entrée).
+    amplitude : float
+        Amplitude de la normalisation locale (typiquement 0 à 60).
+    rayon : int
+        Rayon en pixels de la zone de normalisation (typiquement 1 à 64).
+    lissage_moyen : float
+        Lissage de la composante moyenne (typiquement 0 à 60).
+    agrandissement : float
+        Agrandissement appliqué par la séparation (`palette.json`).
+    dossier_entree, dossier_sortie : str
+        Sous-dossiers lus et écrits.
+    """
+    chemin_entree = os.path.join(dossier, dossier_entree)
+    chemin_sortie = os.path.join(dossier, dossier_sortie)
+    luminosite = os.path.join(chemin_entree, FICHIER_LUMINOSITE)
+    liste_fichiers = sorted(f for f in os.listdir(chemin_entree) if MOTIF_NOM_COULEUR.match(f))
+    if float(amplitude) == 0:
+        _preparer_dossier_sortie(chemin_sortie)
+        for fich in liste_fichiers:
+            shutil.copyfile(os.path.join(chemin_entree, fich), os.path.join(chemin_sortie, fich))
+        print(f"amplitude 0 : {len(liste_fichiers)} cartes de la séparation reprises telles quelles")
+        return
+    with open(os.path.join(chemin_entree, "palette.json"), encoding="utf-8") as f:
+        references = {c["nom"]: c.get("reference") for c in json.load(f)["couleurs"]}
+    if not os.path.isfile(luminosite) or any(references.get(f.split(".")[0]) is None for f in liste_fichiers):
+        raise FileNotFoundError("séparation faite par une version précédente (luminosité absente) : "
+                                "relancer l'étape de séparation")
+    _preparer_dossier_sortie(chemin_sortie)
+
+    agrandissement = max(1.0, float(agrandissement))
+    rayon_px = max(1, round(float(rayon) * agrandissement))
+    voisinage = NORMALISATION_LISSAGE_VOISINAGE * agrandissement
+    lissage_px = float(lissage_moyen) * agrandissement
+    if agrandissement > 1:
+        print(f"image agrandie ×{agrandissement:g} : rayon {rayon} → {rayon_px} px, "
+              f"lissage moyen {lissage_moyen:g} → {lissage_px:g} px")
+    taches = []
+    for fich in liste_fichiers:
+        etendue = max(100 - references[fich.split(".")[0]], 1e-3)
+        fichier_entree = os.path.join(chemin_entree, fich)
+        fichier_sortie = os.path.join(chemin_sortie, fich)
+        # [0] densité sur toute l'image (sombre = encre), normalisée ;
+        # [1] masque : 255 hors de la zone de la couleur (blanc de la carte).
+        cmd = (f"input {_gmic_chemin(luminosite)} "
+               f"f \"255*(1-min(1,max(0,(100-i/{ECHELLE_LUMINOSITE})/{etendue:.6g})))\" "
+               f"fx_normalize_local {amplitude},{rayon_px},{voisinage:g},{lissage_px:g},1,12 "
+               f"input {_gmic_chemin(fichier_entree)} ge. 255 *. 255 max "
+               f"output {_gmic_chemin(fichier_sortie)}")
+        taches.append((cmd, f"normalisé : {fich}"))
+
+    print(f"normalisation locale de {len(taches)} fichiers sur {_nb_workers(len(taches))} workers")
+    with ProcessPoolExecutor(max_workers=_nb_workers(len(taches)),
+                             initializer=_init_gmic_worker) as pool:
+        for _ in pool.map(_gmic_run_task, taches):
+            pass
 
 
 def decouper(dossier, nb_images):
@@ -542,36 +799,48 @@ def decouper(dossier, nb_images):
             pass
 
 
-def graver(dossier, rayon):
+def graver(dossier, rayon, densite=50, coherence=18, seuil=40, aire_min=5,
+           dossier_entree="2-cut", dossier_sortie="3-engrave", motif=None):
     """
-    Étape 3 du pipeline : application du filtre "gravure" à chaque image.
+    Étape 3 du pipeline (des deux modes) : filtre "gravure" sur chaque image.
 
-    Applique le filtre G'MIC `fx_engrave` à toutes les images du sous-dossier
-    `2-cut`. Ce filtre simule une gravure au burin en transformant les zones
-    sombres en hachures de traits parallèles, dont l'épaisseur dépend du
-    paramètre `rayon`. Les autres paramètres du filtre (50, 0, 18, 40, 5, 0.1,
-    0, 10, 1, 0, 0, 0, 1) sont fixés et correspondent aux valeurs trouvées
-    expérimentalement pour un rendu équilibré.
+    Applique le filtre G'MIC `fx_engrave` à toutes les images du dossier
+    d'entrée (`2-cut` par défaut). Ce filtre simule une gravure au burin en
+    transformant les zones sombres en hachures de traits parallèles, dont
+    l'épaisseur dépend du paramètre `rayon`. Les paramètres non exposés
+    (contours 0, suppression des zones plates 0.1, pas de fond coloré)
+    restent fixes ; les valeurs par défaut de `densite`, `coherence`, `seuil`
+    et `aire_min` sont celles trouvées expérimentalement pour le mode CMJN.
 
-    Le résultat est écrit dans le sous-dossier `3-engrave`.
+    Le résultat est écrit dans le dossier de sortie (`3-engrave` par défaut).
 
     Paramètres
     ----------
     dossier : str
-        Dossier racine du projet (contenant déjà `2-cut`).
+        Dossier racine du projet (contenant déjà le dossier d'entrée).
     rayon : float
         Épaisseur des traits de gravure (typiquement 0 à 2).
+    densite : float
+        Densité des hachures (0 à 200).
+    coherence : float
+        À quel point les traits suivent les formes de l'image (0 à 40).
+    seuil : float
+        Niveau de gris (%) à partir duquel une zone est hachurée (0 à 100).
+    aire_min : int
+        Aire minimale des traits : supprime les petites taches (-256 à 256).
+    dossier_entree, dossier_sortie : str
+        Sous-dossiers lus et écrits.
+    motif : re.Pattern ou None
+        Si donné, seuls les fichiers dont le nom correspond sont traités.
     """
-    dossier_entree = "2-cut"
-    dossier_sortie = "3-engrave"
     chemin_entree = os.path.join(dossier, dossier_entree)
     chemin_sortie = os.path.join(dossier, dossier_sortie)
     _preparer_dossier_sortie(chemin_sortie)
-    liste_fichiers = sorted(os.listdir(chemin_entree))
+    liste_fichiers = sorted(f for f in os.listdir(chemin_entree) if motif is None or motif.match(f))
 
     taches = []
     for fich in liste_fichiers:
-        commande = f"fx_engrave {rayon},50,0,18,40,5,0.1,0,10,1,0,0,0,1"
+        commande = f"fx_engrave {rayon},{densite},0,{coherence},{seuil},{aire_min},0.1,0,10,1,0,0,0,1"
         fichier_entree = os.path.join(chemin_entree, fich)
         fichier_sortie = os.path.join(chemin_sortie, fich)
         cmd = f"input {_gmic_chemin(fichier_entree)} {commande} output {_gmic_chemin(fichier_sortie)}"
@@ -630,26 +899,66 @@ def deformer(dossier):
             pass
 
 
-def vectoriser(dossier):
+def tramer(dossier, luminosite=-7.8, contraste=100, gamma=-9.4,
+           dossier_entree="3-engrave", dossier_sortie="4-dither"):
     """
-    Étape 5 du pipeline : vectorisation des images binarisées.
+    Étape 4 du mode couleurs : tramage noir et blanc, sans déformation.
 
-    Convertit chaque PNG du sous-dossier `4-deform` en SVG en utilisant
+    Applique à chaque gravure le filtre G'MIC `fx_ditheredbw` (le même que
+    l'étape 4 du mode CMJN, sans le `deform` qui la précède), pour donner à
+    AutoTrace une image en noir et blanc.
+
+    Paramètres
+    ----------
+    dossier : str
+        Dossier racine du projet (contenant déjà le dossier d'entrée).
+    luminosite, contraste, gamma : float
+        Réglages (%) appliqués avant le tramage, de -100 à 100. Avec un
+        contraste de 100, le tramage revient à un seuil que la luminosité
+        déplace.
+    dossier_entree, dossier_sortie : str
+        Sous-dossiers lus et écrits.
+    """
+    chemin_entree = os.path.join(dossier, dossier_entree)
+    chemin_sortie = os.path.join(dossier, dossier_sortie)
+    _preparer_dossier_sortie(chemin_sortie)
+    liste_fichiers = sorted(os.listdir(chemin_entree))
+
+    taches = []
+    for fich in liste_fichiers:
+        commande = f"fx_ditheredbw {luminosite},{contraste},{gamma},0,0,0"
+        fichier_entree = os.path.join(chemin_entree, fich)
+        fichier_sortie = os.path.join(chemin_sortie, fich)
+        cmd = f"input {_gmic_chemin(fichier_entree)} {commande} output {_gmic_chemin(fichier_sortie)}"
+        taches.append((cmd, f"tramé : {fich}"))
+
+    print(f"tramage de {len(taches)} fichiers sur {_nb_workers(len(taches))} workers")
+    with ProcessPoolExecutor(max_workers=_nb_workers(len(taches)),
+                             initializer=_init_gmic_worker) as pool:
+        for _ in pool.map(_gmic_run_task, taches):
+            pass
+
+
+def vectoriser(dossier, dossier_entree="4-deform", dossier_sortie="5-vector"):
+    """
+    Étape 5 du pipeline (des deux modes) : vectorisation des images binarisées.
+
+    Convertit chaque PNG du dossier d'entrée (`4-deform` par défaut) en SVG en utilisant
     AutoTrace en mode `centerline`. Ce mode extrait les **lignes médianes**
     des traits binarisés (et non leur contour), ce qui est idéal pour un
     tracé au stylo : un trait épais devient une seule ligne suivant son
     axe, et non deux lignes le contournant.
 
-    Le résultat est écrit dans le sous-dossier `5-vector`, avec un SVG par
-    PNG d'entrée.
+    Le résultat est écrit dans le dossier de sortie (`5-vector` par défaut),
+    avec un SVG par PNG d'entrée.
 
     Paramètres
     ----------
     dossier : str
-        Dossier racine du projet (contenant déjà `4-deform`).
+        Dossier racine du projet (contenant déjà le dossier d'entrée).
+    dossier_entree, dossier_sortie : str
+        Sous-dossiers lus et écrits.
     """
-    dossier_entree = "4-deform"
-    dossier_sortie = "5-vector"
     chemin_entree = os.path.join(dossier, dossier_entree)
     chemin_sortie = os.path.join(dossier, dossier_sortie)
     _preparer_dossier_sortie(chemin_sortie)
@@ -693,7 +1002,9 @@ def _construire_arbre(chemins_propres, disponible):
     return cKDTree(np.array(points)), table_correspondance
 
 
-def redimensionner(dossier, facteur_echelle, taille_nettoyage, taille_approximation):
+def redimensionner(dossier, facteur_echelle, taille_nettoyage, taille_approximation,
+                   dossier_entree="5-vector", dossier_sortie="6-resize", un_svg_par_couleur=False,
+                   largeur_reference=None):
     """
     Étape 6 du pipeline : redimensionnement, nettoyage, optimisation et linéarisation.
 
@@ -739,12 +1050,20 @@ def redimensionner(dossier, facteur_echelle, taille_nettoyage, taille_approximat
     taille_approximation : float
         Longueur cible (en mm) des segments droits utilisés pour approximer
         les courbes de Bézier.
+    dossier_entree, dossier_sortie : str
+        Sous-dossiers lus et écrits.
+    un_svg_par_couleur : bool
+        Mode couleurs : chaque SVG d'entrée est une couleur à lui seul et
+        garde son nom. Sinon (CMJN), les SVG sont regroupés selon le nom de
+        couleur qu'ils contiennent (black, cyan, magenta, yellow).
+    largeur_reference : float ou None
+        Largeur (px) de l'image à laquelle `facteur_echelle` se rapporte. Si
+        les SVG sont plus larges (image agrandie avant la séparation), le
+        facteur est réduit d'autant : la taille du dessin en mm ne change pas.
     """
     facteur_echelle = float(facteur_echelle)
     taille_nettoyage = float(taille_nettoyage)
     taille_approximation = float(taille_approximation)
-    dossier_entree = "5-vector"
-    dossier_sortie = "6-resize"
     chemin_entree = os.path.join(dossier, dossier_entree)
     chemin_sortie = os.path.join(dossier, dossier_sortie)
     _preparer_dossier_sortie(chemin_sortie)
@@ -752,19 +1071,34 @@ def redimensionner(dossier, facteur_echelle, taille_nettoyage, taille_approximat
 
     # Une tâche par couleur : on ne passe au worker que la liste des SVGs
     # qui le concernent, pour éviter du pickle inutile.
-    taches = []
-    for couleur in ["black", "cyan", "magenta", "yellow"]:
-        fichiers_couleur = [f for f in liste_fichiers if couleur in f]
-        taches.append((couleur, fichiers_couleur, chemin_entree, chemin_sortie,
-                       facteur_echelle, taille_nettoyage, taille_approximation))
+    if largeur_reference:
+        svgs = [f for f in liste_fichiers if f.endswith(".svg")]
+        if svgs:
+            with open(os.path.join(chemin_entree, svgs[0]), encoding="utf-8") as f:
+                largeur_svg = _MOTIF_LARGEUR_SVG.search(f.read(2000))
+            if largeur_svg and float(largeur_svg.group(1)) != float(largeur_reference):
+                rapport = float(largeur_reference) / float(largeur_svg.group(1))
+                facteur_echelle *= rapport
+                print(f"tracés {1 / rapport:.4g} fois plus larges que l'image d'origine (agrandissement) : "
+                      f"facteur d'échelle ramené à {facteur_echelle:.6g} mm/px")
 
-    print(f"redimensionnement de 4 couleurs sur {_nb_workers(len(taches))} workers")
+    if un_svg_par_couleur:
+        groupes = [(f[:-len(".svg")], [f]) for f in liste_fichiers if f.endswith(".svg")]
+    else:
+        groupes = [(couleur, [f for f in liste_fichiers if couleur in f])
+                   for couleur in ["black", "cyan", "magenta", "yellow"]]
+    taches = [(couleur, fichiers_couleur, chemin_entree, chemin_sortie,
+               facteur_echelle, taille_nettoyage, taille_approximation)
+              for couleur, fichiers_couleur in groupes]
+
+    print(f"redimensionnement de {len(taches)} couleurs sur {_nb_workers(len(taches))} workers")
     with ProcessPoolExecutor(max_workers=_nb_workers(len(taches))) as pool:
         for _ in pool.map(_traiter_couleur_etape6, taches):
             pass
 
 
-def generer_gcode(dossier, hauteur_deplacement, hauteur_ecriture, inverser_y=False):
+def generer_gcode(dossier, hauteur_deplacement, hauteur_ecriture, inverser_y=False,
+                  dossier_entree="6-resize", dossier_sortie="7-gcode"):
     """
     Étape 7 du pipeline : génération du G-code à partir des SVG optimisés.
 
@@ -799,11 +1133,11 @@ def generer_gcode(dossier, hauteur_deplacement, hauteur_ecriture, inverser_y=Fal
         Position Z (mm) lorsque l'outil trace (typiquement -10 à 0).
     inverser_y : bool
         Si True, produit un G-code avec Y vers le haut (convention CNC).
+    dossier_entree, dossier_sortie : str
+        Sous-dossiers lus et écrits.
     """
     hauteur_deplacement = float(hauteur_deplacement)
     hauteur_ecriture = float(hauteur_ecriture)
-    dossier_entree = "6-resize"
-    dossier_sortie = "7-gcode"
     chemin_entree = os.path.join(dossier, dossier_entree)
     chemin_sortie = os.path.join(dossier, dossier_sortie)
     _preparer_dossier_sortie(chemin_sortie)
@@ -825,10 +1159,13 @@ def generer_gcode(dossier, hauteur_deplacement, hauteur_ecriture, inverser_y=Fal
 
 def previsualiser_gcode(dossier, dpi=150, marge_mm=10,
                         epaisseur_trait_mm=0.5, fond="white",
-                        afficher_deplacements=False):
+                        afficher_deplacements=False,
+                        dossier_entree="7-gcode", dossier_sortie="8-preview"):
     """
     Génère une image PNG par fichier G-code + une image composite finale
-    superposant les 4 couleurs CMJN.
+    superposant les couleurs : les 4 encres CMJN, ou les stylos du mode
+    couleurs, dont la couleur est lue dans le nom du fichier
+    (`couleur2_49395d.gcode`).
 
     Deux passes parallèles (un worker par couleur) : lecture des G-code et
     calcul de la boîte englobante commune, puis rendu de chaque couleur. La
@@ -852,9 +1189,9 @@ def previsualiser_gcode(dossier, dpi=150, marge_mm=10,
         Si True, dessine aussi les déplacements à vide en pointillés gris
         (utile pour visualiser le parcours machine et l'efficacité de
         l'optimisation k-d tree).
+    dossier_entree, dossier_sortie : str
+        Sous-dossiers lus et écrits.
     """
-    dossier_entree = "7-gcode"
-    dossier_sortie = "8-preview"
     chemin_entree = os.path.join(dossier, dossier_entree)
     chemin_sortie = os.path.join(dossier, dossier_sortie)
     _preparer_dossier_sortie(chemin_sortie)
@@ -873,8 +1210,11 @@ def previsualiser_gcode(dossier, dpi=150, marge_mm=10,
             continue
         couleur = fich.replace(".gcode", "")
         if couleur not in couleurs_rgb:
-            print(f"  ⚠️  couleur inconnue ignorée : {fich}")
-            continue
+            rgb = rgb_de_nom(fich)  # mode couleurs : la couleur est dans le nom
+            if rgb is None:
+                print(f"  ⚠️  couleur inconnue ignorée : {fich}")
+                continue
+            couleurs_rgb[couleur] = rgb
         couleurs.append(couleur)
     if not couleurs:
         print("⚠️  aucun fichier G-code trouvé")
@@ -916,14 +1256,15 @@ def previsualiser_gcode(dossier, dpi=150, marge_mm=10,
         print(f"rendu de {len(taches_rendu)} couleurs")
         facteurs = dict(pool.map(_rendre_couleur_etape8, taches_rendu))
 
-    # --- Troisième passe : composition CMJN ---
+    # --- Troisième passe : composition des couleurs ---
     # Mode "produit" : chaque couche (posée sur du blanc) multiplie l'image,
     # ce qui assombrit les zones où les encres se superposent.
     print("composition de l'image finale...")
     compose = Image.new("RGB", (largeur_px, hauteur_px), fond)
-    for couleur in ["yellow", "magenta", "cyan", "black"]:
-        if couleur in facteurs:
-            compose = ImageChops.multiply(compose, facteurs[couleur])
+    ordre = [c for c in ["yellow", "magenta", "cyan", "black"] if c in facteurs]
+    ordre += sorted(c for c in facteurs if c not in ordre)
+    for couleur in ordre:
+        compose = ImageChops.multiply(compose, facteurs[couleur])
 
     chemin_compose = os.path.join(chemin_sortie, "compose.png")
     compose.save(chemin_compose, compress_level=3)

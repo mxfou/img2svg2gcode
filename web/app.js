@@ -12,6 +12,39 @@ const NOMS_COULEURS = { cyan: "cyan", magenta: "magenta", yellow: "jaune", black
 const CANAUX_1_CMYK = ["cyan", "magenta", "yellow", "black"]; // image_000000 … 000003
 const CLE_COTE_MAX = "img2svg2gcode.cote_max";   // choix de réduction, mémorisé par navigateur
 const COTE_MAX_DEFAUT = "2000";
+const CLE_MODE = "img2svg2gcode.mode";           // mode des nouveaux travaux, mémorisé par navigateur
+// Mode couleurs : fichiers "couleur<n>_<rrggbb>.<ext>" (numéro du stylo, couleur en hexadécimal)
+const MOTIF_COULEUR = /^couleur(\d+)_([0-9a-f]{6})\./;
+// Étapes finales, communes aux deux modes : leurs fichiers ne sont pas des images d'étape
+const ETAPES_FINALES = new Set(["redimensionner", "gcode", "previsualiser"]);
+// Cartes du choix du mode à l'accueil : titre, explication et dessin (encre sur papier blanc,
+// lisible dans les deux thèmes). Un mode absent d'ici a une carte avec son seul libellé.
+const PRESENTATION_MODES = {
+  cmjn: {
+    titre: "CMJN",
+    description: "Quatre encres superposées (cyan, magenta, jaune, noir), comme en imprimerie : "
+      + "les teintes naissent de leur mélange.",
+    dessin: `<svg viewBox="0 0 96 64" aria-hidden="true">
+      <rect class="papier" x="0.5" y="0.5" width="95" height="63" rx="6"/>
+      <g class="melange">
+        <circle cx="39" cy="25" r="15" fill="#00aeef"/>
+        <circle cx="57" cy="25" r="15" fill="#ec008c"/>
+        <circle cx="48" cy="40" r="15" fill="#fff200"/>
+      </g></svg>`,
+  },
+  couleurs: {
+    titre: "Couleurs",
+    description: "L'image est découpée en aplats, un par stylo de la palette (trouvée "
+      + "automatiquement ou imposée) : chaque couleur est tracée telle quelle.",
+    dessin: `<svg viewBox="0 0 96 64" aria-hidden="true">
+      <rect class="papier" x="0.5" y="0.5" width="95" height="63" rx="6"/>
+      <path d="M1 7a6 6 0 0 1 6-6h82a6 6 0 0 1 6 6v39H1z" fill="#7cc0ea"/>
+      <circle cx="70" cy="18" r="9" fill="#f5a623"/>
+      <path d="M1 40c14-13 30-17 46-8s32 3 48-6v24H1z" fill="#3f9a5a"/>
+      <path d="M1 44c20-6 46-6 94 0v13a6 6 0 0 1-6 6H7a6 6 0 0 1-6-6z" fill="#b5523b"/>
+    </svg>`,
+  },
+};
 
 let config = null;          // réponse de /api/parametres (dont la version de la page chargée)
 let travail = null;         // travail ouvert (réponse de /api/travaux/<id>)
@@ -68,6 +101,20 @@ function arrondir(x, decimales) {
 
 function estActif(execution) {
   return Boolean(execution && ETATS_ACTIFS.has(execution.etat));
+}
+
+// Configuration du mode du travail ouvert : ses étapes et ses paramètres
+function modeTravail() { return config.modes[travail.mode] || config.modes[config.mode_defaut]; }
+function etapes() { return modeTravail().etapes; }
+function parametres() { return modeTravail().parametres; }
+function dossierDe(commande) { return etapes().find((e) => e.commande === commande).dossier; }
+const memeValeur = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+function lireStockage(cle) {
+  try { return localStorage.getItem(cle); } catch { return null; }  // stockage indisponible
+}
+function ecrireStockage(cle, valeur) {
+  try { localStorage.setItem(cle, valeur); } catch { /* tant pis */ }
 }
 
 // Les fichiers gardent le même nom d'une exécution à l'autre : on ajoute la
@@ -133,7 +180,7 @@ async function afficherAccueil() {
 function carteTravail(resume) {
   const execution = resume.execution;
   const image = resume.apercu
-    ? `/api/travaux/${resume.id}/miniatures/8-preview/compose.png?taille=400&v=${encodeURIComponent(execution?.fin || "")}`
+    ? `/api/travaux/${resume.id}/miniatures/${resume.dossier_apercu}/compose.png?taille=400&v=${encodeURIComponent(execution?.fin || "")}`
     : `/api/travaux/${resume.id}/miniatures/entree/entree.png?taille=400`;
   const supprimer = async (evenement) => {
     evenement.preventDefault();
@@ -149,7 +196,8 @@ function carteTravail(resume) {
       el("div", { class: "infos" },
         el("span", { class: "nom", title: resume.nom }, resume.nom),
         el("div", { class: "ligne" },
-          el("span", { class: "discret" }, `${resume.largeur_px}×${resume.hauteur_px} px · ${formaterDate(resume.cree)}`),
+          el("span", { class: "discret" }, `${resume.largeur_px}×${resume.hauteur_px} px · ${formaterDate(resume.cree)}`
+            + (resume.mode !== config.mode_defaut ? ` · ${resume.mode}` : "")),
           el("span", { class: `badge ${execution?.etat || ""}` }, execution ? LIBELLES_ETAT[execution.etat] : "nouveau")),
         el("div", { class: "ligne" },
           el("span"),
@@ -171,7 +219,8 @@ async function envoyer(fichier) {
   barre.hidden = false;
   barre.value = 0;
   const requete = new XMLHttpRequest();
-  requete.open("POST", `/api/travaux?cote_max=${encodeURIComponent($("#cote-max").value)}`);
+  requete.open("POST", `/api/travaux?cote_max=${encodeURIComponent($("#cote-max").value)}`
+    + `&mode=${encodeURIComponent(modeChoisi())}`);
   requete.setRequestHeader("X-Nom-Fichier", encodeURIComponent(fichier.name));
   requete.upload.onprogress = (e) => { if (e.lengthComputable) barre.value = e.loaded / e.total; };
   requete.onload = () => {
@@ -185,17 +234,37 @@ async function envoyer(fichier) {
   requete.send(fichier);
 }
 
+// Mode des nouveaux travaux : une carte (bouton radio) par mode, le choix est mémorisé
+function modeChoisi() {
+  return $('#choix-mode input[name="mode"]:checked')?.value ?? config.mode_defaut;
+}
+
+function construireChoixMode() {
+  const memorise = lireStockage(CLE_MODE);
+  const choisi = Object.hasOwn(config.modes, memorise ?? "") ? memorise : config.mode_defaut;
+  const cartes = Object.entries(config.modes).map(([cle, mode]) => {
+    const presentation = PRESENTATION_MODES[cle] || {};
+    const dessin = document.createElement("template");
+    dessin.innerHTML = presentation.dessin || "";
+    return el("label", { class: "carte-mode", title: mode.libelle },
+      el("input", { type: "radio", name: "mode", value: cle, checked: cle === choisi,
+                    onchange: () => ecrireStockage(CLE_MODE, cle) }),
+      dessin.content,
+      el("span", { class: "texte-mode" },
+        el("strong", {}, presentation.titre || mode.libelle),
+        presentation.description ? el("span", { class: "discret" }, presentation.description) : null));
+  });
+  $("#choix-mode").replaceChildren($("#choix-mode legend"), ...cartes);
+}
+
 function brancherEnvoi() {
   const zone = $("#zone-envoi");
   const champ = $("#champ-fichier");
   const reduction = $("#cote-max");
-  let choix = null;
-  try { choix = localStorage.getItem(CLE_COTE_MAX); } catch { /* stockage indisponible */ }
-  reduction.value = choix ?? COTE_MAX_DEFAUT;
+  reduction.value = lireStockage(CLE_COTE_MAX) ?? COTE_MAX_DEFAUT;
   if (!reduction.value) reduction.value = COTE_MAX_DEFAUT;  // valeur mémorisée inconnue
-  reduction.addEventListener("change", () => {
-    try { localStorage.setItem(CLE_COTE_MAX, reduction.value); } catch { /* tant pis */ }
-  });
+  reduction.addEventListener("change", () => ecrireStockage(CLE_COTE_MAX, reduction.value));
+  construireChoixMode();
   champ.addEventListener("change", () => { envoyer(champ.files[0]); champ.value = ""; });
   zone.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); champ.click(); } });
   // glisser-déposer n'importe où sur l'accueil
@@ -231,7 +300,8 @@ async function ouvrirTravail(id) {
   $("#nom-travail").title = travail.nom;
   const [largeurOrigine, hauteurOrigine] = travail.taille_origine || [travail.largeur_px, travail.hauteur_px];
   $("#taille-travail").textContent = `${travail.largeur_px} × ${travail.hauteur_px} px` +
-    (largeurOrigine !== travail.largeur_px ? ` (réduite, originale ${largeurOrigine} × ${hauteurOrigine})` : "");
+    (largeurOrigine !== travail.largeur_px ? ` (réduite, originale ${largeurOrigine} × ${hauteurOrigine})` : "") +
+    ` · ${modeTravail().libelle}`;
   $("#vignette-entree").src = `/api/travaux/${id}/miniatures/entree/entree.png?taille=200`;
   $("#lien-journal").href = `/api/travaux/${id}/journal.txt`;
   valeurs = { ...travail.parametres };
@@ -256,14 +326,14 @@ async function rafraichirTravail() {
 // --- formulaire des paramètres, une carte par étape ------------------------
 function construireEtapes() {
   controles = {};
-  const cartes = config.etapes.map((etape, i) => {
-    const parametres = config.parametres.filter((p) => p.etape === etape.commande);
+  const cartes = etapes().map((etape, i) => {
+    const parametresEtape = parametres().filter((p) => p.etape === etape.commande);
     const corps = el("div", { class: "etape-corps" });
     if (etape.commande === "redimensionner") corps.append(champsTaille());
-    for (const p of parametres) {
+    for (const p of parametresEtape) {
       if (p.cle !== "redimensionner_facteur_echelle") corps.append(controleParametre(p));
     }
-    const reglables = parametres.filter((p) => p.cle !== "redimensionner_facteur_echelle");
+    const reglables = parametresEtape.filter((p) => p.cle !== "redimensionner_facteur_echelle");
     return el("section", { class: "carte etape" },
       el("div", { class: "etape-entete" },
         el("span", { class: "etape-numero" }, String(i + 1)),
@@ -283,6 +353,7 @@ function construireEtapes() {
 
 function controleParametre(p) {
   const identifiant = `param-${p.cle}`;
+  if (p.type === "palette") return controlePalette(p);
   if (p.type === "booleen") {
     const case_ = el("input", { type: "checkbox", id: identifiant });
     const afficher = (valeur) => {
@@ -344,6 +415,59 @@ function champsTaille() {
       el("label", {}, "facteur (mm/px)", facteur)));
 }
 
+// Palette du mode couleurs : vide = trouvée par k-means ; sinon les couleurs
+// des stylos, une par sélecteur. « Reprendre la palette trouvée » copie celle
+// de la dernière séparation pour l'ajuster à ses stylos.
+function controlePalette(p) {
+  const liste = el("div", { class: "palette-couleurs" });
+  const etat = el("span", { class: "discret" });
+  const ajouter = el("button", { class: "petit secondaire", type: "button" }, "+ couleur");
+  const reprendre = el("button", { class: "petit secondaire", type: "button" }, "reprendre la palette trouvée");
+  const automatique = el("button", { class: "petit secondaire", type: "button" }, "automatique");
+  const conteneur = el("div", { class: "parametre palette" },
+    el("label", {}, p.libelle), etat, liste,
+    el("div", { class: "boutons-palette" }, ajouter, reprendre, automatique));
+  let couleurs = [];
+  // Changer une couleur ne reconstruit pas la liste : le sélecteur ouvert
+  // (dialogue natif) doit rester en place pendant qu'on choisit.
+  const mettreAJour = () => {
+    valeurs[p.cle] = [...couleurs];
+    etat.textContent = couleurs.length
+      ? `imposée : ${couleurs.length} couleur${couleurs.length > 1 ? "s" : ""} (le nombre de couleurs ci-dessous est ignoré)`
+      : "automatique : couleurs trouvées dans l'image (k-means)";
+    ajouter.disabled = couleurs.length >= p.max;
+    automatique.disabled = couleurs.length === 0;
+    conteneur.classList.toggle("modifie", !memeValeur(couleurs, travail.parametres[p.cle]));
+  };
+  const afficher = (valeur) => {
+    couleurs = [...valeur];
+    liste.replaceChildren(...couleurs.map((couleur, i) => {
+      const selecteur = el("input", { type: "color", value: couleur, "aria-label": `couleur ${i + 1}` });
+      selecteur.addEventListener("input", () => { couleurs[i] = selecteur.value; mettreAJour(); });
+      return el("span", { class: "couleur-palette" }, selecteur,
+        el("button", { class: "petit", type: "button", title: "retirer cette couleur",
+                       onclick: () => afficher(couleurs.filter((_, j) => j !== i)) }, "×"));
+    }));
+    mettreAJour();
+  };
+  ajouter.addEventListener("click", () => afficher([...couleurs, couleurs.at(-1) || "#000000"]));
+  automatique.addEventListener("click", () => afficher([]));
+  reprendre.addEventListener("click", async () => {
+    const dossier = dossierDe("separer");
+    if (!(travail.fichiers[dossier] || []).includes("palette.json")) {
+      notifier("Pas encore de palette trouvée : exécute d'abord l'étape 1.", true);
+      return;
+    }
+    try {
+      const palette = await api(urlFichier(dossier, "palette.json"));
+      afficher(palette.couleurs.map((c) => c.hex).slice(0, p.max));
+    } catch (e) { notifier(e.message, true); }
+  });
+  controles[p.cle] = afficher;
+  afficher(valeurs[p.cle]);
+  return conteneur;
+}
+
 // --- exécution ----------------------------------------------------------------
 async function executer(commande) {
   const id = travail.id;
@@ -375,8 +499,8 @@ async function annuler() {
 
 function libelleCommande(commande) {
   if (commande === "tout") return "pipeline complet";
-  const i = config.etapes.findIndex((e) => e.commande === commande);
-  return i >= 0 ? `étape ${i + 1} : ${config.etapes[i].libelle}` : commande;
+  const i = etapes().findIndex((e) => e.commande === commande);
+  return i >= 0 ? `étape ${i + 1} : ${etapes()[i].libelle}` : commande;
 }
 
 function afficherExecution() {
@@ -397,11 +521,11 @@ function afficherExecution() {
   $("#btn-annuler").hidden = !actif;
   document.querySelectorAll("#btn-tout, .bouton-executer").forEach((b) => { b.disabled = actif; });
 
-  // Frise des 8 étapes : faite = sortie présente sur disque ; active = en cours.
+  // Frise des étapes : faite = sortie présente sur disque ; active = en cours.
   const numeroActif = !execution ? null
     : execution.commande === "tout" ? execution.etape
-    : config.etapes.findIndex((e) => e.commande === execution.commande) + 1;
-  const segments = config.etapes.map((etape, i) => {
+    : etapes().findIndex((e) => e.commande === execution.commande) + 1;
+  const segments = etapes().map((etape, i) => {
     const numero = i + 1;
     const classes = [];
     if ((travail.fichiers[etape.dossier] || []).length > 0) classes.push("faite");
@@ -410,6 +534,7 @@ function afficherExecution() {
     return el("li", { class: classes.join(" "), title: `${numero}. ${etape.libelle}` });
   });
   $("#frise").replaceChildren(...segments);
+  $("#frise").style.gridTemplateColumns = `repeat(${segments.length}, 1fr)`;
 }
 
 function fermerFlux() {
@@ -458,7 +583,8 @@ function afficherResultats() {
 }
 
 function afficherApercu() {
-  const fichiers = travail.fichiers["8-preview"] || [];
+  const dossier = dossierDe("previsualiser");
+  const fichiers = travail.fichiers[dossier] || [];
   const onglet = $("#onglet-apercu");
   if (!fichiers.includes("compose.png")) {
     const message = estActif(travail.execution)
@@ -467,27 +593,43 @@ function afficherApercu() {
     onglet.replaceChildren(el("p", { class: "vide" }, message));
     return;
   }
-  const couleurs = ["cyan", "magenta", "yellow", "black"].filter((c) => fichiers.includes(`${c}.png`));
+  const couleurs = fichiers.filter((n) => n.endsWith(".png") && n !== "compose.png" && legende(n).pastille);
   onglet.replaceChildren(
-    el("a", { href: urlFichier("8-preview", "compose.png"), target: "_blank", title: "ouvrir en pleine résolution" },
-      el("img", { class: "apercu-principal", src: urlMiniature("8-preview", "compose.png", 1600), alt: "aperçu CMJN" })),
-    el("div", { class: "galerie" }, couleurs.map((c) =>
-      el("figure", {},
-        el("a", { href: urlFichier("8-preview", `${c}.png`), target: "_blank" },
-          el("img", { src: urlMiniature("8-preview", `${c}.png`, 400), alt: NOMS_COULEURS[c], loading: "lazy" })),
-        el("figcaption", {}, el("span", { class: `pastille ${c}` }), NOMS_COULEURS[c])))));
+    el("a", { href: urlFichier(dossier, "compose.png"), target: "_blank", title: "ouvrir en pleine résolution" },
+      el("img", { class: "apercu-principal", src: urlMiniature(dossier, "compose.png", 1600), alt: "aperçu des couleurs superposées" })),
+    el("div", { class: "galerie" }, couleurs.map((nom) => {
+      const { pastille, texte } = legende(nom);
+      return el("figure", {},
+        el("a", { href: urlFichier(dossier, nom), target: "_blank" },
+          el("img", { src: urlMiniature(dossier, nom, 400), alt: texte, loading: "lazy" })),
+        el("figcaption", {}, pastille, texte));
+    })));
 }
 
-// "image_cyan_40.png" -> {couleur: "cyan", texte: "cyan · +40 %"}
-function legende(dossier, nom) {
+// Légende d'un fichier d'étape : {pastille (élément ou null), texte}
+//   "image_cyan_40.png" -> pastille cyan, "cyan · +40 %"
+//   "couleur2_49395d.png" -> pastille #49395d, "couleur 2"
+function legende(nom) {
+  const pastilleCmjn = (couleur) => el("span", { class: `pastille ${couleur}` });
+  if (CANAUX_1_CMYK.includes(nom.split(".")[0])) {  // aperçu CMJN : "cyan.png"
+    const couleur = nom.split(".")[0];
+    return { pastille: pastilleCmjn(couleur), texte: NOMS_COULEURS[couleur] };
+  }
   const canal = nom.match(/^image_00000(\d)\./);
   if (canal) {
     const couleur = CANAUX_1_CMYK[Number(canal[1])];
-    return { couleur, texte: NOMS_COULEURS[couleur] };
+    return { pastille: pastilleCmjn(couleur), texte: NOMS_COULEURS[couleur] };
   }
   const couche = nom.match(/^image_(cyan|magenta|yellow|black)_(\d+)\./);
-  if (couche) return { couleur: couche[1], texte: `${NOMS_COULEURS[couche[1]]} · +${couche[2]} %` };
-  return { couleur: null, texte: nom };
+  if (couche) return { pastille: pastilleCmjn(couche[1]), texte: `${NOMS_COULEURS[couche[1]]} · +${couche[2]} %` };
+  const stylo = nom.match(MOTIF_COULEUR);
+  if (stylo) {
+    return { pastille: el("span", { class: "pastille", style: `background: #${stylo[2]}`, title: `#${stylo[2]}` }),
+             texte: `couleur ${stylo[1]}` };
+  }
+  if (nom === "aplats.png") return { pastille: null, texte: "aplats de la palette" };
+  if (nom === "luminosite.png") return { pastille: null, texte: "luminosité (Lab)" };
+  return { pastille: null, texte: nom };
 }
 
 // Les SVG d'AutoTrace n'ont pas de viewBox : affichés dans un <img> réduit,
@@ -524,13 +666,13 @@ async function dessinerSvg(conteneur) {
 
 function afficherImagesEtapes() {
   const svgADessiner = [];
-  const groupes = config.etapes.slice(0, 5).map((etape, i) => {
+  const groupes = etapes().filter((e) => !ETAPES_FINALES.has(e.commande)).map((etape, i) => {
     const fichiers = (travail.fichiers[etape.dossier] || []).filter((n) => /\.(png|svg)$/.test(n));
     if (!fichiers.length) return null;
     return el("div", { class: "groupe-etape" },
       el("h3", {}, `${i + 1}. ${etape.libelle}`),
       el("div", { class: "galerie" }, fichiers.map((nom) => {
-        const { couleur, texte } = legende(etape.dossier, nom);
+        const { pastille, texte } = legende(nom);
         let apercu;
         if (nom.endsWith(".png")) {
           apercu = el("img", { src: urlMiniature(etape.dossier, nom, 300), alt: nom, loading: "lazy" });
@@ -540,7 +682,7 @@ function afficherImagesEtapes() {
         }
         return el("figure", {},
           el("a", { href: urlFichier(etape.dossier, nom), target: "_blank" }, apercu),
-          el("figcaption", {}, couleur && el("span", { class: `pastille ${couleur}` }), texte));
+          el("figcaption", {}, pastille, texte));
       })));
   }).filter(Boolean);
   $("#onglet-etapes-images").replaceChildren(
@@ -549,21 +691,28 @@ function afficherImagesEtapes() {
 }
 
 function afficherTelechargements() {
-  const gcodes = travail.fichiers["7-gcode"] || [];
-  const svgs = (travail.fichiers["6-resize"] || []).filter((n) => n.endsWith(".svg"));
+  const dossierGcode = dossierDe("gcode");
+  const dossierSvg = dossierDe("redimensionner");
+  const gcodes = travail.fichiers[dossierGcode] || [];
+  const svgs = (travail.fichiers[dossierSvg] || []).filter((n) => n.endsWith(".svg"));
   const onglet = $("#onglet-telechargements");
   if (!gcodes.length && !svgs.length) {
-    onglet.replaceChildren(el("p", { class: "vide" }, "Rien à télécharger : le G-code est produit à l'étape 7."));
+    const numero = etapes().findIndex((e) => e.commande === "gcode") + 1;
+    onglet.replaceChildren(el("p", { class: "vide" }, `Rien à télécharger : le G-code est produit à l'étape ${numero}.`));
     return;
   }
-  const lien = (dossier, nom, description) => el("li", {},
-    el("a", { href: urlFichier(dossier, nom, true) }, nom), el("span", { class: "discret" }, description));
+  const lien = (dossier, nom, ...description) => el("li", {},
+    el("a", { href: urlFichier(dossier, nom, true) }, nom), el("span", { class: "discret" }, ...description));
+  const stylo = (nom) => {
+    const { pastille, texte } = legende(nom.replace(".gcode", ".png"));
+    return [pastille, ` stylo ${texte}`];
+  };
   onglet.replaceChildren(
     gcodes.length > 0 && el("a", { class: "bouton-lien", href: `/api/travaux/${travail.id}/gcode.zip` },
       "⬇ Tout le G-code (zip)"),
     el("ul", { class: "telechargements" },
-      gcodes.map((n) => lien("7-gcode", n, `stylo ${NOMS_COULEURS[n.replace(".gcode", "")] || ""}`)),
-      svgs.map((n) => lien("6-resize", n, "tracé optimisé (SVG, volumineux)"))));
+      gcodes.map((n) => lien(dossierGcode, n, ...stylo(n))),
+      svgs.map((n) => lien(dossierSvg, n, "tracé optimisé (SVG, volumineux)"))));
 }
 
 function brancherOnglets() {
@@ -590,7 +739,7 @@ async function demarrer() {
   $("#btn-tout").addEventListener("click", () => executer("tout"));
   $("#btn-annuler").addEventListener("click", annuler);
   $("#btn-defaut-tout").addEventListener("click", () => {
-    for (const p of config.parametres) {
+    for (const p of parametres()) {
       if (p.cle !== "redimensionner_facteur_echelle") controles[p.cle]?.(p.defaut);
     }
   });

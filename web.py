@@ -13,7 +13,9 @@ le tailnet, l'exposer avec `tailscale serve` (voir le README).
 
 Chaque image envoyée crée un *travail* : un dossier (dans `travaux/` par
 défaut) qui contient l'image d'entrée, l'état, les paramètres, le journal
-et les sous-dossiers `1-cmyk` … `8-preview` produits par le pipeline.
+et les sous-dossiers produits par le pipeline (`1-cmyk` … `8-preview` en
+mode CMJN, `1-couleurs` … `8-preview` en mode couleurs). Le mode est choisi
+à la création du travail.
 
 Les calculs passent par une file d'attente et sont exécutés un par un
 (le pipeline occupe déjà tous les cœurs), chacun dans un processus séparé
@@ -53,43 +55,84 @@ except ImportError:
 
 RACINE = Path(__file__).resolve().parent
 
-# Étapes du pipeline : (sous-commande de cli.py, dossier produit, libellé)
-ETAPES = [
-    ("normaliser", "1-cmyk", "séparation CMJN + normalisation"),
-    ("decouper", "2-cut", "découpage par intensité"),
-    ("graver", "3-engrave", "gravure"),
-    ("deformer", "4-deform", "déformation + tramage"),
-    ("vectoriser", "5-vector", "vectorisation"),
-    ("redimensionner", "6-resize", "redimensionnement + optimisation"),
-    ("gcode", "7-gcode", "génération du G-code"),
-    ("previsualiser", "8-preview", "prévisualisation"),
-]
-COMMANDES = {"tout"} | {commande for commande, _, _ in ETAPES}
-DOSSIERS_ETAPES = [dossier for _, dossier, _ in ETAPES]
+# Modes et étapes du pipeline : (sous-commande de cli.py, dossier produit, libellé)
+MODES = cli.MODES
+MODE_DEFAUT = "cmjn"  # aussi celui des travaux créés avant l'arrivée des modes
+ETAPES_PAR_MODE = cli.PIPELINES
+ETAPES = ETAPES_PAR_MODE["cmjn"]
+COMMANDES = {"tout"} | {commande for etapes in ETAPES_PAR_MODE.values() for commande, _, _ in etapes}
+DOSSIERS_ETAPES = list(dict.fromkeys(dossier for etapes in ETAPES_PAR_MODE.values() for _, dossier, _ in etapes))
 # Sous-commandes de cli.py qui ont besoin de l'image d'entrée (-e)
-COMMANDES_AVEC_ENTREE = {"tout", "normaliser"}
+COMMANDES_AVEC_ENTREE = {"tout", "normaliser", "separer"}
+COULEURS_MAX = 12  # palette imposée du mode couleurs
 
-# Paramètres réglables : mêmes bornes que les curseurs de la GUI, valeurs
-# par défaut reprises de cli.DEFAUTS. "etape" = sous-commande qui s'en sert.
-PARAMETRES = [
-    {"cle": "norm_amplitude", "etape": "normaliser", "libelle": "amplitude", "type": "reel", "min": 0, "max": 60, "pas": 0.01},
-    {"cle": "norm_rayon", "etape": "normaliser", "libelle": "rayon", "type": "entier", "min": 1, "max": 64, "pas": 1},
-    {"cle": "norm_lissage", "etape": "normaliser", "libelle": "lissage moyen", "type": "reel", "min": 0, "max": 60, "pas": 0.01},
-    {"cle": "decouper_nombre", "etape": "decouper", "libelle": "nombre d'images par couleur", "type": "entier", "min": 2, "max": 10, "pas": 1},
-    {"cle": "graver_rayon", "etape": "graver", "libelle": "épaisseur des traits", "type": "reel", "min": 0, "max": 2, "pas": 0.01},
-    {"cle": "redimensionner_facteur_echelle", "etape": "redimensionner", "libelle": "facteur d'échelle (mm par pixel)", "type": "reel", "min": 0.001, "max": 100, "pas": 0.001},
-    {"cle": "redimensionner_taille_nettoyage", "etape": "redimensionner", "libelle": "longueur min des traits (mm)", "type": "reel", "min": 1, "max": 50, "pas": 0.1},
-    {"cle": "redimensionner_taille_approximation", "etape": "redimensionner", "libelle": "longueur des segments d'approximation des courbes (mm)", "type": "reel", "min": 0.01, "max": 2, "pas": 0.01},
-    {"cle": "gcode_hauteur_deplacement", "etape": "gcode", "libelle": "hauteur de déplacement à vide (mm)", "type": "reel", "min": 1, "max": 15, "pas": 1},
-    {"cle": "gcode_hauteur_ecriture", "etape": "gcode", "libelle": "hauteur d'écriture (mm)", "type": "reel", "min": -10, "max": 0, "pas": 0.1},
-    {"cle": "gcode_inverser_y", "etape": "gcode", "libelle": "inverser l'axe Y (origine en bas à gauche, convention CNC)", "type": "booleen"},
-    {"cle": "previsualiser_dpi", "etape": "previsualiser", "libelle": "résolution (dpi)", "type": "entier", "min": 50, "max": 600, "pas": 10},
-    {"cle": "previsualiser_marge_mm", "etape": "previsualiser", "libelle": "marge (mm)", "type": "reel", "min": 0, "max": 50, "pas": 1},
-    {"cle": "previsualiser_epaisseur_trait_mm", "etape": "previsualiser", "libelle": "largeur du trait du stylo (mm)", "type": "reel", "min": 0.05, "max": 3, "pas": 0.05},
-    {"cle": "previsualiser_afficher_deplacements", "etape": "previsualiser", "libelle": "afficher les déplacements à vide", "type": "booleen"},
-]
-for _p in PARAMETRES:
-    _p["defaut"] = cli.DEFAUTS[_p["cle"]]
+
+def _parametres_redim_gcode_apercu(nettoyage_min):
+    """Paramètres des 3 dernières étapes, communes aux deux modes."""
+    return [
+        {"cle": "redimensionner_facteur_echelle", "etape": "redimensionner", "libelle": "facteur d'échelle (mm par pixel)", "type": "reel", "min": 0.001, "max": 100, "pas": 0.001},
+        {"cle": "redimensionner_taille_nettoyage", "etape": "redimensionner", "libelle": "longueur min des traits (mm)", "type": "reel", "min": nettoyage_min, "max": 50, "pas": 0.1},
+        {"cle": "redimensionner_taille_approximation", "etape": "redimensionner", "libelle": "longueur des segments d'approximation des courbes (mm)", "type": "reel", "min": 0.01, "max": 2, "pas": 0.01},
+        {"cle": "gcode_hauteur_deplacement", "etape": "gcode", "libelle": "hauteur de déplacement à vide (mm)", "type": "reel", "min": 1, "max": 15, "pas": 1},
+        {"cle": "gcode_hauteur_ecriture", "etape": "gcode", "libelle": "hauteur d'écriture (mm)", "type": "reel", "min": -10, "max": 0, "pas": 0.1},
+        {"cle": "gcode_inverser_y", "etape": "gcode", "libelle": "inverser l'axe Y (origine en bas à gauche, convention CNC)", "type": "booleen"},
+        {"cle": "previsualiser_dpi", "etape": "previsualiser", "libelle": "résolution (dpi)", "type": "entier", "min": 50, "max": 600, "pas": 10},
+        {"cle": "previsualiser_marge_mm", "etape": "previsualiser", "libelle": "marge (mm)", "type": "reel", "min": 0, "max": 50, "pas": 1},
+        {"cle": "previsualiser_epaisseur_trait_mm", "etape": "previsualiser", "libelle": "largeur du trait du stylo (mm)", "type": "reel", "min": 0.05, "max": 3, "pas": 0.05},
+        {"cle": "previsualiser_afficher_deplacements", "etape": "previsualiser", "libelle": "afficher les déplacements à vide", "type": "booleen"},
+    ]
+
+
+# Paramètres réglables de chaque mode : mêmes bornes que les curseurs de la
+# GUI, valeurs par défaut reprises de cli.DEFAUTS / cli.DEFAUTS_COULEURS.
+# "etape" = sous-commande qui s'en sert.
+def _parametres_normaliser(libelle_amplitude="amplitude"):
+    """Paramètres de la normalisation locale, la même dans les deux modes."""
+    return [
+        {"cle": "norm_amplitude", "etape": "normaliser", "libelle": libelle_amplitude, "type": "reel", "min": 0, "max": 60, "pas": 0.01},
+        {"cle": "norm_rayon", "etape": "normaliser", "libelle": "rayon", "type": "entier", "min": 1, "max": 64, "pas": 1},
+        {"cle": "norm_lissage", "etape": "normaliser", "libelle": "lissage moyen", "type": "reel", "min": 0, "max": 60, "pas": 0.01},
+    ]
+
+
+PARAMETRES_PAR_MODE = {
+    "cmjn": [
+        *_parametres_normaliser(),
+        {"cle": "decouper_nombre", "etape": "decouper", "libelle": "nombre d'images par couleur", "type": "entier", "min": 2, "max": 10, "pas": 1},
+        {"cle": "graver_rayon", "etape": "graver", "libelle": "épaisseur des traits", "type": "reel", "min": 0, "max": 2, "pas": 0.01},
+        *_parametres_redim_gcode_apercu(nettoyage_min=1),
+    ],
+    "couleurs": [
+        {"cle": "couleurs_palette", "etape": "separer", "libelle": "palette", "type": "palette", "max": COULEURS_MAX},
+        {"cle": "couleurs_nombre", "etape": "separer", "libelle": "nombre de couleurs (palette automatique)", "type": "entier", "min": 2, "max": COULEURS_MAX, "pas": 1},
+        {"cle": "couleurs_lissage", "etape": "separer", "libelle": "lissage avant séparation (px)", "type": "reel", "min": 0, "max": 10, "pas": 0.1},
+        {"cle": "couleurs_agrandissement", "etape": "separer", "libelle": "agrandissement de l'image (×) : plus de traits, calcul plus long", "type": "reel", "min": 1, "max": 3, "pas": 0.5},
+        *_parametres_normaliser(libelle_amplitude="amplitude (0 : pas de normalisation)"),
+        {"cle": "graver_rayon", "etape": "graver", "libelle": "épaisseur des traits", "type": "reel", "min": 0, "max": 2, "pas": 0.01},
+        {"cle": "graver_densite", "etape": "graver", "libelle": "densité des hachures", "type": "reel", "min": 0, "max": 200, "pas": 1},
+        {"cle": "graver_coherence", "etape": "graver", "libelle": "cohérence (les traits suivent les formes)", "type": "reel", "min": 0, "max": 40, "pas": 0.5},
+        {"cle": "graver_seuil", "etape": "graver", "libelle": "seuil de hachurage (%)", "type": "reel", "min": 0, "max": 100, "pas": 1},
+        {"cle": "graver_aire_min", "etape": "graver", "libelle": "aire minimale des traits", "type": "entier", "min": -256, "max": 256, "pas": 1},
+        {"cle": "tramer_luminosite", "etape": "tramer", "libelle": "luminosité (%)", "type": "reel", "min": -100, "max": 100, "pas": 0.1},
+        {"cle": "tramer_contraste", "etape": "tramer", "libelle": "contraste (%)", "type": "reel", "min": -100, "max": 100, "pas": 0.1},
+        {"cle": "tramer_gamma", "etape": "tramer", "libelle": "gamma (%)", "type": "reel", "min": -100, "max": 100, "pas": 0.1},
+        *_parametres_redim_gcode_apercu(nettoyage_min=0),
+    ],
+}
+for _mode, _parametres in PARAMETRES_PAR_MODE.items():
+    for _p in _parametres:
+        _p["defaut"] = cli.DEFAUTS_PAR_MODE[_mode][_p["cle"]]
+PARAMETRES = PARAMETRES_PAR_MODE["cmjn"]
+MOTIF_HEXA = re.compile(r"^#[0-9a-f]{6}$")
+
+
+def mode_du_travail(etat):
+    return etat.get("mode") or MODE_DEFAUT
+
+
+def dossier_de(mode, commande):
+    """Dossier produit par une étape (sous-commande) dans un mode."""
+    return next(d for c, d, _ in ETAPES_PAR_MODE[mode] if c == commande)
 
 TAILLE_MAX_ENVOI = 40 * 1024 * 1024  # octets
 PIXELS_MAX = 25_000_000              # image de travail (~5000 × 5000) : au-delà, des heures de calcul
@@ -99,7 +142,7 @@ TAILLE_MINIATURE_MAX = 2000          # px
 
 MOTIF_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
 MOTIF_NOM_FICHIER = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
-MOTIF_PROGRESSION = re.compile(r"^\[(\d)/8\]")
+MOTIF_PROGRESSION = re.compile(r"^\[(\d+)/\d+\]")
 
 ETATS_ACTIFS = {"en_attente", "en_cours"}
 
@@ -132,7 +175,7 @@ class FichiersPage(StaticFiles):
 
 
 def _derniere_etape(texte):
-    """Numéro du dernier marqueur "[n/8]" (affiché par `cli.py tout`)."""
+    """Numéro du dernier marqueur "[n/total]" (affiché par `cli.py tout`)."""
     etape = None
     for ligne in texte.splitlines():
         if m := MOTIF_PROGRESSION.match(ligne):
@@ -177,9 +220,13 @@ class Travaux:
     def infos(self, id_travail):
         """État d'un travail + fichiers produits par chaque étape."""
         etat = self.lire_etat(id_travail)
+        etat["mode"] = mode_du_travail(etat)
+        # Paramètres ajoutés depuis la création du travail : valeur par défaut.
+        defauts = {p["cle"]: p["defaut"] for p in PARAMETRES_PAR_MODE[etat["mode"]]}
+        etat["parametres"] = {**defauts, **(etat.get("parametres") or {})}
         dossier = self.chemin(id_travail)
         fichiers = {}
-        for nom_dossier in DOSSIERS_ETAPES:
+        for _, nom_dossier, _ in ETAPES_PAR_MODE[etat["mode"]]:
             sous_dossier = dossier / nom_dossier
             if sous_dossier.is_dir():
                 fichiers[nom_dossier] = sorted(
@@ -208,13 +255,17 @@ class Travaux:
                 etat = self.lire_etat(chemin.name)
                 resume = {cle: etat.get(cle) for cle in
                           ("id", "nom", "largeur_px", "hauteur_px", "cree", "execution")}
-                resume["apercu"] = (chemin / "8-preview" / "compose.png").is_file()
+                resume["mode"] = mode_du_travail(etat)
+                dossier_apercu = dossier_de(resume["mode"], "previsualiser")
+                resume["dossier_apercu"] = dossier_apercu
+                resume["apercu"] = (chemin / dossier_apercu / "compose.png").is_file()
                 resumes.append(resume)
         return resumes
 
     # --- création ----------------------------------------------------------
-    def creer(self, fichier_recu, nom_original, cote_max=None):
-        """Valide l'image reçue, la normalise en PNG RGB et crée le travail.
+    def creer(self, fichier_recu, nom_original, cote_max=None, mode=MODE_DEFAUT):
+        """Valide l'image reçue, la normalise en PNG RGB et crée le travail
+        dans le mode demandé ("cmjn" ou "couleurs").
 
         Si `cote_max` est donné, l'image est réduite (jamais agrandie) pour
         que son plus grand côté mesure au plus `cote_max` pixels : les étapes
@@ -254,9 +305,10 @@ class Travaux:
         dossier = self.dossier / id_travail
         dossier.mkdir(parents=True)
         img.save(dossier / "entree.png")
-        parametres = {p["cle"]: p["defaut"] for p in PARAMETRES}
+        parametres = valider_parametres({}, mode)
         etat = {
             "id": id_travail,
+            "mode": mode,
             "nom": nom_original,
             "largeur_px": img.width,
             "hauteur_px": img.height,
@@ -329,7 +381,7 @@ class Travaux:
         if not execution or execution["etat"] != "en_attente":
             return
         commande = execution["commande"]
-        arguments = [sys.executable, str(RACINE / "cli.py"), commande,
+        arguments = [sys.executable, str(RACINE / "cli.py"), commande, "--mode", mode_du_travail(etat),
                      "-s", str(dossier), "-c", str(dossier / "parametres.json")]
         if commande in COMMANDES_AVEC_ENTREE:
             arguments += ["-e", str(dossier / "entree.png")]
@@ -383,18 +435,24 @@ def _tuer(processus, delai=5):
 # ---------------------------------------------------------------------------
 # Validation
 # ---------------------------------------------------------------------------
-def valider_parametres(recus):
-    """Vérifie type et bornes de chaque paramètre ; les absents prennent
-    leur valeur par défaut. Retourne le dict complet ou lève une 400."""
+def valider_parametres(recus, mode=MODE_DEFAUT):
+    """Vérifie type et bornes de chaque paramètre du mode ; les absents
+    prennent leur valeur par défaut. Retourne le dict complet ou lève une 400."""
     if not isinstance(recus, dict):
         raise HTTPException(400, "paramètres invalides")
-    inconnus = set(recus) - {p["cle"] for p in PARAMETRES}
+    parametres = PARAMETRES_PAR_MODE[mode]
+    inconnus = set(recus) - {p["cle"] for p in parametres}
     if inconnus:
         raise HTTPException(400, f"paramètres inconnus : {', '.join(sorted(inconnus))}")
     valides = {}
-    for p in PARAMETRES:
+    for p in parametres:
         valeur = recus.get(p["cle"], p["defaut"])
-        if p["type"] == "booleen":
+        if p["type"] == "palette":
+            if (not isinstance(valeur, list) or len(valeur) > p["max"]
+                    or not all(isinstance(c, str) and MOTIF_HEXA.match(c.lower()) for c in valeur)):
+                raise HTTPException(400, f"{p['cle']} : liste d'au plus {p['max']} couleurs #rrggbb attendue")
+            valeur = [c.lower() for c in valeur]
+        elif p["type"] == "booleen":
             if not isinstance(valeur, bool):
                 raise HTTPException(400, f"{p['cle']} : booléen attendu")
         else:
@@ -433,8 +491,12 @@ async def route_version(request):
 async def route_parametres(request):
     return JSONResponse({
         "version": await run_in_threadpool(version_interface),
-        "parametres": PARAMETRES,
-        "etapes": [{"commande": c, "dossier": d, "libelle": l} for c, d, l in ETAPES],
+        "mode_defaut": MODE_DEFAUT,
+        "modes": {mode: {"libelle": libelle,
+                         "parametres": PARAMETRES_PAR_MODE[mode],
+                         "etapes": [{"commande": c, "dossier": d, "libelle": l}
+                                    for c, d, l in ETAPES_PAR_MODE[mode]]}
+                  for mode, libelle in MODES.items()},
         "limites": {"taille_max_envoi": TAILLE_MAX_ENVOI, "pixels_max": PIXELS_MAX,
                     "pixels_max_original": PIXELS_MAX_ORIGINAL, "cote_max": COTE_MAX_BORNES},
     })
@@ -449,12 +511,16 @@ async def route_creer(request):
     """Reçoit l'image brute dans le corps de la requête (pas de multipart) ;
     le nom d'origine est dans l'en-tête X-Nom-Fichier (encodé URL). Option
     ?cote_max=N : réduire l'image pour que son plus grand côté fasse au plus
-    N pixels (0 ou absent : pas de réduction)."""
+    N pixels (0 ou absent : pas de réduction). Option ?mode=cmjn|couleurs
+    (défaut : cmjn)."""
     travaux = request.app.state.travaux
     try:
         cote_max = int(request.query_params.get("cote_max", "0"))
     except ValueError:
         raise HTTPException(400, "cote_max : entier attendu")
+    mode = request.query_params.get("mode", MODE_DEFAUT)
+    if mode not in MODES:
+        raise HTTPException(400, f"mode inconnu (attendu : {', '.join(MODES)})")
     if cote_max and not COTE_MAX_BORNES[0] <= cote_max <= COTE_MAX_BORNES[1]:
         raise HTTPException(400, f"cote_max : doit être entre {COTE_MAX_BORNES[0]} et {COTE_MAX_BORNES[1]} "
                                  "(ou 0 pour ne pas réduire)")
@@ -468,7 +534,7 @@ async def route_creer(request):
                 f.write(morceau)
         if temporaire.stat().st_size == 0:
             raise HTTPException(400, "fichier vide")
-        id_travail = await run_in_threadpool(travaux.creer, temporaire, nom, cote_max or None)
+        id_travail = await run_in_threadpool(travaux.creer, temporaire, nom, cote_max or None, mode)
     finally:
         temporaire.unlink(missing_ok=True)
     return JSONResponse(await run_in_threadpool(travaux.infos, id_travail), status_code=201)
@@ -497,10 +563,12 @@ async def route_executer(request):
         corps = await request.json()
     except (ValueError, UnicodeDecodeError):
         raise HTTPException(400, "JSON invalide")
+    mode = mode_du_travail(travaux.lire_etat(id_travail))
+    commandes = {"tout"} | {c for c, _, _ in ETAPES_PAR_MODE[mode]}
     commande = corps.get("commande") if isinstance(corps, dict) else None
-    if commande not in COMMANDES:
-        raise HTTPException(400, f"commande inconnue (attendu : {', '.join(sorted(COMMANDES))})")
-    parametres = valider_parametres(corps.get("parametres", {}))
+    if commande not in commandes:
+        raise HTTPException(400, f"commande inconnue (attendu : {', '.join(sorted(commandes))})")
+    parametres = valider_parametres(corps.get("parametres", {}), mode)
     travaux.demander(id_travail, commande, parametres)
     return JSONResponse(await run_in_threadpool(travaux.infos, id_travail), status_code=202)
 
@@ -613,7 +681,8 @@ async def route_zip_gcode(request):
     travaux = request.app.state.travaux
     id_travail = request.path_params["id"]
     dossier = travaux.chemin(id_travail)
-    gcodes = sorted((dossier / "7-gcode").glob("*.gcode")) if (dossier / "7-gcode").is_dir() else []
+    dossier_gcode = dossier / dossier_de(mode_du_travail(travaux.lire_etat(id_travail)), "gcode")
+    gcodes = sorted(dossier_gcode.glob("*.gcode")) if dossier_gcode.is_dir() else []
     if not gcodes:
         raise HTTPException(404, "aucun G-code pour ce travail")
 

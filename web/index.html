@@ -10,12 +10,16 @@
 <body>
   <header class="barre">
     <a class="logo" href="#/">img2svg2gcode</a>
-    <span class="sous-titre">image → gravure CMJN → G-code</span>
+    <span class="sous-titre">image → gravure en couleurs → G-code</span>
   </header>
 
   <main>
     <!-- Accueil : envoi d'une image + liste des travaux -->
     <section id="vue-accueil" hidden>
+      <!-- Mode des nouveaux travaux : une carte illustrée par mode (remplie par app.js) -->
+      <fieldset id="choix-mode" class="choix-mode">
+        <legend>Mode de gravure</legend>
+      </fieldset>
       <label id="zone-envoi" class="zone-envoi" tabindex="0">
         <input id="champ-fichier" type="file" accept="image/*" hidden>
         <strong>Glisse une image ici</strong>

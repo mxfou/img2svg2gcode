@@ -166,6 +166,37 @@ def test_filtre_gmic_commande_et_plusieurs_sorties(donnees):
     assert noms == ["image_1", "image_2"]
 
 
+def _executer_commande(donnees, commande, chaque_calque=False):
+    t = toile.nouvelle_toile("essai")
+    t["noeuds"] = {
+        "image": {"type": "image", "reglages": {"image": _image(donnees)}},
+        "niveaux": {"type": "niveaux", "reglages": {"nombre": 2},
+                    "entrees": {"images": [{"noeud": "image", "port": "image"}]}},
+        "libre": {"type": "gmic_libre", "reglages": {"commande": commande, "chaque_calque": chaque_calque},
+                  "entrees": {"images": [{"noeud": "niveaux", "port": "niveaux"}]}},
+    }
+    t = toile.valider(t)[0]
+    ident = donnees.creer(t)
+    execution.executer(t, donnees.dossier_toile(ident), donnees.env)
+    return execution.etats(t, donnees.dossier_toile(ident), donnees.env)["libre"]["resultat"]
+
+
+def test_commande_gmic_libre(donnees):
+    """Sur la liste : les calques gardent leur nom (et leurs métadonnées),
+    les nouvelles images en reçoivent un. Calque par calque : les métadonnées
+    sont des variables G'MIC."""
+    sortie = _executer_commande(donnees, "blur 1")
+    assert [(c["nom"], c["meta"]["niveau"]) for c in sortie["sorties"]["images"]] == [("image_0", 0), ("image_50", 50)]
+    sortie = _executer_commande(donnees, "rm[0] split c")
+    # split garde le nom de l'image pour le premier canal : il reste le calque d'origine
+    assert [(c["nom"], c["meta"].get("niveau")) for c in sortie["sorties"]["images"]] == [
+        ("image_50", 50), ("image_50_c1", None), ("image_50_c2", None)]
+    sortie = _executer_commande(donnees, "fill $niveau", chaque_calque=True)
+    valeurs = [np.unique(np.array(Image.open(f"{sortie['dossier']}/{c['fichier']}"))).tolist()
+               for c in sortie["sorties"]["images"]]
+    assert valeurs == [[0], [50]]
+
+
 def test_deux_fleches_apportant_le_meme_nom(donnees):
     t = toile.nouvelle_toile("essai")
     image = _image(donnees)
@@ -205,7 +236,7 @@ def test_bibliotheque_formats_et_empreinte(donnees):
 
 def test_catalogue_gmic():
     catalogue = json.loads(open("moteur/noeuds/catalogue_gmic.json", encoding="utf-8").read())
-    assert len(catalogue["filtres"]) > 400
+    assert len(catalogue["filtres"]) > 300 and "fx_engrave" not in catalogue["exclus"]
     types = registre.types()
     assert "gmic:fx_engrave" in types and "gmic:fx_ditheredbw" in types
     # une couleur occupe 4 arguments, un point 2

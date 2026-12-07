@@ -19,8 +19,8 @@ import shutil
 from pathlib import Path
 
 import img_process as ip
-from moteur.noeuds.outils import executer_gmic, q, versions_gmic
-from moteur.registre import Port, Reglage, TypeNoeud, enregistrer
+from moteur.noeuds.outils import executer_en_parallele, executer_gmic, q, versions_gmic
+from moteur.registre import Port, Reglage, TypeNoeud, enregistrer, nom_sur
 
 FICHIER_CATALOGUE = Path(__file__).with_name("catalogue_gmic.json")
 # Modes d'entrée du greffon G'MIC qui donnent plusieurs calques au filtre
@@ -165,6 +165,104 @@ class FiltreGmic(TypeNoeud):
             shutil.rmtree(sous_dossier, ignore_errors=True)
 
 
+def _variables(calque):
+    """Métadonnées d'un calque en variables G'MIC, pour la commande libre."""
+    meta = calque["meta"]
+    variables = {"calque": calque["nom"]}
+    for cle in ("niveau", "reference", "agrandissement", "largeur_source_px", "hauteur_source_px"):
+        if isinstance(meta.get(cle), (int, float)) and not isinstance(meta.get(cle), bool):
+            variables[cle] = meta[cle]
+    encre = meta.get("encre") or {}
+    if re.match(r"^[A-Za-z0-9_-]+$", encre.get("nom", "")):
+        variables["encre"] = encre["nom"]
+        variables["encre_hex"] = encre.get("hex", "#000000").lstrip("#")
+    return " ".join(f"{cle}={valeur}" for cle, valeur in variables.items())
+
+
+def _commande_sur_liste(args):
+    """Worker : commande G'MIC sur toute la liste, chaque image nommée d'après
+    son calque. Écrit les images obtenues (0000.png…) et retourne leurs noms."""
+    import gmic
+    stdlib, calques, commande, graine, dossier = args
+    g = gmic.Gmic()
+    g.run(f"command {q(stdlib)}")
+    images, noms = gmic.ImageList(), gmic.StringList()
+    for chemin, nom in calques:
+        g.run(f"input {q(chemin)} name[-1] {nom}", images, noms)
+    g.run(f"srand {graine} {commande}", images, noms)
+    sortis = list(noms)
+    for k in range(len(sortis)):
+        g.run(f"output[{k}] {q(os.path.join(dossier, f'{k:04d}.png'))}", images, noms)
+    return sortis
+
+
+class CommandeLibre(TypeNoeud):
+    id = "gmic_libre"
+    titre = "Commande G'MIC libre"
+    categorie = "G'MIC"
+    description = ("N'importe quelle commande G'MIC, appliquée à toute la liste des calques (chaque image "
+                   "porte le nom de son calque), ou à chaque calque séparément avec ses métadonnées en "
+                   "variables ($niveau, $encre, $calque…). Attention : une commande G'MIC peut lire et "
+                   "écrire des fichiers et lancer des programmes sur le serveur.")
+    entrees = (Port("images", "images", "calques", optionnel=True),)
+    sorties = (Port("images", "images", "calques"),)
+    reglages = (
+        Reglage("commande", "commande G'MIC", "commande", "blur 2"),
+        Reglage("chaque_calque", "appliquer à chaque calque séparément", "booleen", False),
+        Reglage("graine", "graine (commandes aléatoires)", "entier", 0, 0, 999999, 1),
+    )
+    fonctions = (_variables, _commande_sur_liste)
+
+    def empreinte_extra(self, reglages, env):
+        return versions_gmic()
+
+    def executer(self, ctx):
+        r = ctx.reglages
+        calques = ctx.entrees["images"]
+        if r["chaque_calque"]:
+            taches = []
+            for k, calque in enumerate(calques):
+                sous_dossier = ctx.dossier / f".t{k}"
+                sous_dossier.mkdir()
+                taches.append((f"input {q(calque['chemin'])} {_variables(calque)} "
+                               f"srand {ip.graine_calque(r['graine'], calque['nom'])} {r['commande']} "
+                               f"output {q(sous_dossier / 'sortie.png')}", f"commande : {calque['nom']}"))
+            executer_gmic(taches, self.titre)
+            for k, calque in enumerate(calques):
+                sous_dossier = ctx.dossier / f".t{k}"
+                fichiers = sorted(sous_dossier.iterdir())
+                for j, fichier in enumerate(fichiers, 1):
+                    nom = calque["nom"] if len(fichiers) == 1 else f"{calque['nom']}_{j}"
+                    os.replace(fichier, ctx.chemin(f"{nom}.png"))
+                    ctx.ajouter("images", f"{nom}.png", nom, calque["meta"])
+                if not fichiers:
+                    ctx.avertir(f"{calque['nom']} : la commande n'a produit aucune image")
+                shutil.rmtree(sous_dossier, ignore_errors=True)
+            return
+        sous_dossier = ctx.dossier / ".liste"
+        sous_dossier.mkdir()
+        noms = executer_en_parallele(_commande_sur_liste, [(
+            ip._GMIC_STDLIB_PATH, [(c["chemin"], c["nom"]) for c in calques], r["commande"],
+            ip.graine_calque(r["graine"], "liste"), str(sous_dossier))])[0]
+        restants = {c["nom"]: c for c in calques}
+        utilises = set()
+        for k, nom_gmic in enumerate(noms):
+            calque = restants.pop(nom_gmic, None)
+            nom = calque["nom"] if calque else nom_sur(nom_gmic if nom_gmic != "[unnamed]" else f"image_{k + 1}")
+            base, j = nom, 2
+            while nom in utilises:
+                nom, j = f"{base}_{j}", j + 1
+            utilises.add(nom)
+            os.replace(sous_dossier / f"{k:04d}.png", ctx.chemin(f"{nom}.png"))
+            ctx.ajouter("images", f"{nom}.png", nom, calque["meta"] if calque else {})
+        shutil.rmtree(sous_dossier, ignore_errors=True)
+        if not noms:
+            ctx.avertir("la commande n'a produit aucune image")
+
+
+enregistrer(CommandeLibre())
+
+
 # ---------------------------------------------------------------------------
 # Catalogue
 # ---------------------------------------------------------------------------
@@ -214,9 +312,65 @@ def _parametre(p):
     return propre
 
 
-def generer_catalogue():
-    """Analyse la bibliothèque standard avec `parse_gui json` (~40 s) et écrit
-    le catalogue. Les filtres impossibles à décrire sont listés dans `exclus`."""
+# Essai d'un filtre dans un processus à part (un filtre peut planter ou boucler)
+_ESSAI = """
+import sys, gmic
+g = gmic.Gmic()
+g.run('command "' + sys.argv[1] + '"')
+g.run(sys.argv[2])
+"""
+
+
+def tester_filtres(filtres, delai=120):
+    """Lance chaque filtre avec ses réglages par défaut sur un recadrage de
+    64 × 64 px de l'exemple du pont ; retourne {commande: raison} des échecs
+    (erreur, aucune image produite, plus de `delai` secondes)."""
+    import subprocess
+    import sys
+    import tempfile
+    from concurrent.futures import ThreadPoolExecutor
+
+    from PIL import Image
+
+    racine = Path(ip._GMIC_STDLIB_PATH).parent
+    echecs = {}
+    with tempfile.TemporaryDirectory() as temporaire:
+        image = Path(temporaire) / "essai.png"
+        with Image.open(racine / "exemples" / "pont.png") as img:
+            img.convert("RGB").crop((300, 150, 364, 214)).save(image)
+
+        def essayer(filtre):
+            type_noeud = FiltreGmic(filtre)
+            sortie = Path(temporaire) / filtre["commande"]
+            sortie.mkdir()
+            lecture = " ".join([f"input {q(image)}"] * (2 if type_noeud.multi_calques else 1))
+            commande = (f"{lecture} srand 0 {type_noeud.commande(type_noeud.reglages_par_defaut())} "
+                        f"output {q(sortie / 'sortie.png')}")
+            try:
+                fin = subprocess.run([sys.executable, "-c", _ESSAI, ip._GMIC_STDLIB_PATH, commande],
+                                     capture_output=True, text=True, timeout=delai)
+            except subprocess.TimeoutExpired:
+                return filtre["commande"], f"plus de {delai} s avec les réglages par défaut"
+            if fin.returncode != 0:
+                derniere = (fin.stderr.strip().splitlines() or ["?"])[-1][:200]
+                return filtre["commande"], f"échec avec les réglages par défaut : {derniere}"
+            if not any(sortie.iterdir()):
+                return filtre["commande"], "aucune image produite"
+            return filtre["commande"], None
+
+        with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+            for k, (commande, raison) in enumerate(pool.map(essayer, filtres), 1):
+                if raison:
+                    echecs[commande] = raison
+                if k % 50 == 0 or k == len(filtres):
+                    print(f"  {k}/{len(filtres)} filtres essayés, {len(echecs)} échecs")
+    return echecs
+
+
+def generer_catalogue(tester=True):
+    """Analyse la bibliothèque standard avec `parse_gui json` (~40 s), essaie
+    chaque filtre (`tester_filtres`, quelques minutes) et écrit le catalogue.
+    Les filtres impossibles à décrire ou qui échouent sont listés dans `exclus`."""
     import gmic
     import numpy as np
 
@@ -269,8 +423,12 @@ def generer_catalogue():
         if filtre["commande"] not in vus:
             vus.add(filtre["commande"])
             uniques.append(filtre)
+    if tester:
+        echecs = tester_filtres(uniques)
+        exclus.update(echecs)
+        uniques = [f for f in uniques if f["commande"] not in echecs]
     catalogue = {"stdlib_sha256": hashlib.sha256(stdlib.read_bytes()).hexdigest(),
-                 "gmic": analyse.get("gmic_version"), "filtres": uniques, "exclus": exclus}
+                 "gmic": analyse.get("gmic_version"), "filtres": uniques, "exclus": dict(sorted(exclus.items()))}
     FICHIER_CATALOGUE.write_text(json.dumps(catalogue, ensure_ascii=False, indent=0) + "\n", encoding="utf-8")
     return catalogue
 

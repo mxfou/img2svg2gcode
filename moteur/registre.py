@@ -64,6 +64,7 @@ class Reglage:
     - `couleur` : liste [r, g, b] (ou [r, g, b, a] si `alpha`), de 0 à 255 ;
     - `point` : liste [x, y] (en % de l'image pour les filtres G'MIC) ;
     - `texte` : sans guillemets, `$`, accolades ni retour à la ligne ;
+    - `commande` : commande G'MIC libre (4000 caractères au plus) ;
     - `palette` : liste de couleurs "#rrggbb" (vide : automatique) ;
     - `image` : identifiant d'une image de la bibliothèque.
     """
@@ -139,6 +140,10 @@ class Reglage:
             if not isinstance(valeur, str) or len(valeur) > 500 or MOTIF_TEXTE_INTERDIT.search(valeur):
                 raise self._erreur("texte sans guillemets, $, accolades, barre oblique inverse "
                                    "ni retour à la ligne (500 caractères au plus)")
+            return valeur
+        if self.type == "commande":  # commande G'MIC libre : tout est permis
+            if not isinstance(valeur, str) or len(valeur) > 4000 or "\x00" in valeur:
+                raise self._erreur("commande de 4000 caractères au plus attendue")
             return valeur
         if self.type == "palette":
             if not isinstance(valeur, list) or len(valeur) > COULEURS_MAX:

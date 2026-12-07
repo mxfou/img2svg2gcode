@@ -40,7 +40,7 @@ class ConflitRevision(Exception):
 
 class Donnees:
     def __init__(self, racine=None):
-        self.racine = Path(racine or dossier_par_defaut())
+        self.racine = Path(racine or dossier_par_defaut()).resolve()
         self.toiles = self.racine / "toiles"
         self.toiles.mkdir(parents=True, exist_ok=True)
         self.bibliotheque = Bibliotheque(self.racine / "bibliotheque")

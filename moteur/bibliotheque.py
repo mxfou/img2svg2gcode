@@ -40,7 +40,7 @@ def deviner_ext(donnees):
 
 class Bibliotheque:
     def __init__(self, racine):
-        self.racine = Path(racine)
+        self.racine = Path(racine).resolve()
         for sous in ("img", "vignette", "meta"):
             (self.racine / sous).mkdir(parents=True, exist_ok=True)
 

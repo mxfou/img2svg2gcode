@@ -21,7 +21,7 @@ GARDER = 3
 
 class Resultats:
     def __init__(self, dossier_toile):
-        self.racine = Path(dossier_toile) / "resultats"
+        self.racine = Path(dossier_toile).resolve() / "resultats"
 
     def dossier(self, noeud, empreinte):
         return self.racine / noeud / empreinte

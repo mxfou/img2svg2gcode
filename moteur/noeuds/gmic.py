@@ -348,7 +348,7 @@ def tester_filtres(filtres, delai=120):
                         f"output {q(sortie / 'sortie.png')}")
             try:
                 fin = subprocess.run([sys.executable, "-c", _ESSAI, ip._GMIC_STDLIB_PATH, commande],
-                                     capture_output=True, text=True, timeout=delai)
+                                     capture_output=True, text=True, timeout=delai, cwd=sortie)
             except subprocess.TimeoutExpired:
                 return filtre["commande"], f"plus de {delai} s avec les réglages par défaut"
             if fin.returncode != 0:

@@ -168,11 +168,17 @@ def executer_noeud(toile, dossier_toile, env, ident, empreintes_plan, journal=pr
     temporaire = resultats.preparer(ident)
     ctx = registre.Contexte(ident, type_noeud, noeud["reglages"], entrees, temporaire, env, journal)
     debut, chrono = _maintenant(), time.monotonic()
+    # Le nœud travaille dans son dossier : un filtre G'MIC qui écrit un
+    # fichier de son propre chef (export RGB-565…) ne salit rien d'autre.
+    repertoire = os.getcwd()
+    os.chdir(temporaire)
     try:
         type_noeud.executer(ctx)
     except BaseException:
         resultats.abandonner(temporaire)
         raise
+    finally:
+        os.chdir(repertoire)
     sortie = {"format": 1, "noeud": ident, "type": type_noeud.id, "version": type_noeud.version,
               "empreinte": empreinte, "debut": debut, "fin": _maintenant(),
               "duree": round(time.monotonic() - chrono, 2),

@@ -1,0 +1,164 @@
+// Contrôles des réglages d'un nœud, générés d'après leur description
+// (moteur/registre.py, Reglage) : `controleReglage(reglage, valeur, changer)`
+// retourne un élément ; `changer(nouvelleValeur)` est appelé à chaque modification.
+
+import { el } from "./outils.js";
+
+const MOTIF_TEXTE_INTERDIT = /["$\\{}\u0000-\u001f]/;
+
+function arrondir(valeur) {
+  return Number.isInteger(valeur) ? valeur : Math.round(valeur * 10000) / 10000;
+}
+
+function pasCurseur(r) {
+  if (r.pas) return r.pas;
+  if (r.type === "entier") return 1;
+  const etendue = r.max - r.min;
+  const pas = 10 ** Math.floor(Math.log10(etendue / 200));
+  return pas || 0.01;
+}
+
+function champNombre(r, valeur, changer) {
+  const entier = r.type === "entier";
+  const nombre = el("input", { type: "number", step: entier ? "1" : "any", value: arrondir(valeur),
+                               min: r.min ?? undefined, max: r.max ?? undefined, inputmode: "decimal" });
+  const bornes = r.min !== undefined && r.max !== undefined;
+  const curseur = bornes ? el("input", { type: "range", min: r.min, max: r.max, step: pasCurseur(r), value: valeur,
+                                         "aria-label": r.libelle }) : null;
+  const appliquer = (brut, depuis) => {
+    let v = Number(brut);
+    if (!Number.isFinite(v)) return;
+    if (entier) v = Math.round(v);
+    if (r.min !== undefined) v = Math.max(r.min, v);
+    if (r.max !== undefined) v = Math.min(r.max, v);
+    if (depuis !== nombre) nombre.value = arrondir(v);
+    if (curseur && depuis !== curseur) curseur.value = v;
+    changer(v);
+  };
+  nombre.addEventListener("change", () => appliquer(nombre.value, nombre));
+  curseur?.addEventListener("input", () => appliquer(curseur.value, curseur));
+  return el("div", { class: "controle" }, curseur, nombre);
+}
+
+function champCouleur(r, valeur, changer) {
+  const hexa = "#" + valeur.slice(0, 3).map((v) => v.toString(16).padStart(2, "0")).join("");
+  const couleur = el("input", { type: "color", value: hexa, "aria-label": r.libelle });
+  const alpha = r.alpha ? el("input", { type: "range", min: 0, max: 255, step: 1, value: valeur[3],
+                                        title: "opacité", "aria-label": `${r.libelle} : opacité` }) : null;
+  const envoyer = () => {
+    const h = couleur.value;
+    const rgb = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    changer(alpha ? [...rgb, Number(alpha.value)] : rgb);
+  };
+  couleur.addEventListener("input", envoyer);
+  alpha?.addEventListener("input", envoyer);
+  return el("div", { class: "controle" }, couleur, alpha);
+}
+
+function champPoint(r, valeur, changer) {
+  const champs = valeur.map((v, i) => el("input", { type: "number", step: "any", value: arrondir(v),
+                                                    "aria-label": `${r.libelle} ${i ? "y" : "x"}` }));
+  for (const champ of champs) {
+    champ.addEventListener("change", () => {
+      const v = champs.map((c) => Number(c.value));
+      if (v.every(Number.isFinite)) changer(v);
+    });
+  }
+  return el("div", { class: "controle point" }, el("span", {}, "x"), champs[0], el("span", {}, "y"), champs[1]);
+}
+
+function champTexte(r, valeur, changer) {
+  const champ = el("input", { type: "text", value: valeur, maxlength: 500, spellcheck: "false" });
+  champ.addEventListener("change", () => {
+    if (MOTIF_TEXTE_INTERDIT.test(champ.value)) {
+      champ.setCustomValidity("sans guillemets, $, accolades ni barre oblique inverse");
+      champ.reportValidity();
+      return;
+    }
+    champ.setCustomValidity("");
+    changer(champ.value);
+  });
+  return champ;
+}
+
+function champCommande(r, valeur, changer) {
+  const zone = el("textarea", { rows: 4, spellcheck: "false", class: "commande", maxlength: 4000 }, valeur);
+  zone.addEventListener("change", () => changer(zone.value));
+  return zone;
+}
+
+// Palette : liste de couleurs "#rrggbb" ; vide = trouvée automatiquement
+function champPalette(r, valeur, changer, options) {
+  const conteneur = el("div", { class: "palette" });
+  const dessiner = (couleurs) => {
+    const liste = el("div", { class: "palette-couleurs" }, couleurs.map((c, i) => el("span", { class: "couleur-palette" },
+      el("input", { type: "color", value: c, "aria-label": `couleur ${i + 1}`,
+                    oninput: (e) => { couleurs[i] = e.target.value; changer([...couleurs]); } }),
+      el("button", { class: "petit", title: "retirer", "aria-label": `retirer la couleur ${i + 1}`,
+                     onclick: () => { couleurs.splice(i, 1); changer([...couleurs]); dessiner(couleurs); } }, "✕"))));
+    const boutons = el("div", { class: "boutons-palette" },
+      couleurs.length < 12 ? el("button", { class: "petit", onclick: () => {
+        couleurs.push("#000000"); changer([...couleurs]); dessiner(couleurs);
+      } }, "+ couleur") : null,
+      couleurs.length ? el("button", { class: "petit", onclick: () => { changer([]); dessiner([]); } },
+        "vider (palette automatique)") : null,
+      options.paletteTrouvee?.length ? el("button", { class: "petit", onclick: () => {
+        const trouvee = [...options.paletteTrouvee];
+        changer(trouvee); dessiner(trouvee);
+      } }, "reprendre la palette trouvée") : null);
+    conteneur.replaceChildren(
+      couleurs.length ? liste : el("span", { class: "discret" }, "palette trouvée automatiquement"), boutons);
+  };
+  dessiner([...valeur]);
+  return conteneur;
+}
+
+export function controleReglage(r, valeur, changer, options = {}) {
+  let controle;
+  switch (r.type) {
+    case "reel":
+    case "entier":
+      controle = champNombre(r, valeur, changer);
+      break;
+    case "booleen": {
+      const case_ = el("input", { type: "checkbox", checked: !!valeur, onchange: (e) => changer(e.target.checked) });
+      return el("div", { class: "reglage booleen" }, el("label", {}, case_, r.libelle));
+    }
+    case "choix":
+      controle = el("select", { onchange: (e) => changer(Number(e.target.value)) },
+        r.choix.map((libelle, i) => el("option", { value: i, selected: i === valeur }, libelle)));
+      break;
+    case "option":
+      controle = el("select", { onchange: (e) => changer(e.target.value) },
+        r.choix.map(([v, libelle]) => el("option", { value: v, selected: v === valeur }, libelle)));
+      break;
+    case "couleur":
+      controle = champCouleur(r, valeur, changer);
+      break;
+    case "point":
+      controle = champPoint(r, valeur, changer);
+      break;
+    case "texte":
+      controle = champTexte(r, valeur, changer);
+      break;
+    case "commande":
+      controle = champCommande(r, valeur, changer);
+      break;
+    case "palette":
+      controle = champPalette(r, valeur, changer, options);
+      break;
+    case "image":
+      controle = options.choixImage(valeur, changer);
+      break;
+    default:
+      controle = el("span", { class: "discret" }, `réglage non pris en charge (${r.type})`);
+  }
+  const modifie = JSON.stringify(valeur) !== JSON.stringify(r.defaut);
+  return el("div", { class: `reglage${modifie ? " modifie" : ""}` },
+    el("label", {}, r.libelle,
+      modifie && r.type !== "image" && options.reinitialiser
+        ? el("button", { class: "lien-discret", title: `valeur par défaut : ${JSON.stringify(r.defaut)}`,
+                         onclick: options.reinitialiser }, "↺") : null),
+    r.aide ? el("small", { class: "discret" }, r.aide) : null,
+    controle);
+}

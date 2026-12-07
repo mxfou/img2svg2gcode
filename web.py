@@ -505,7 +505,8 @@ async def route_toiles(request):
         for ident in donnees.lister():
             with contextlib.suppress(KeyError, ValueError):
                 resumes.append(resume_toile(donnees, calculs, ident))
-        return resumes
+        # les plus récentes d'abord (date de création, celle du travail pour une toile convertie)
+        return sorted(resumes, key=lambda r: r["cree"] or r["modifie"], reverse=True)
     return JSONResponse(await run_in_threadpool(lister))
 
 

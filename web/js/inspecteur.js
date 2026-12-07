@@ -1,0 +1,256 @@
+// Panneau de l'élément sélectionné : réglages, entrées et résultats d'un
+// nœud ; texte d'une note ; titre d'un cadre ; flèche ; ou, sans sélection,
+// la toile elle-même (nom, calcul, journal, anciens résultats).
+
+import { el, pastille } from "./outils.js";
+import { urlFichier, urlMiniature, urlVignette } from "./api.js";
+import { typeNoeud, valeurReglage, libelleTypeDonnees } from "./catalogue.js";
+import { controleReglage } from "./formulaires.js";
+import { choisirImage, ouvrirVisionneuse } from "./fenetres.js";
+
+const LIBELLES_ETAT = { a_jour: "à jour", perime: "périmé", jamais: "jamais calculé", incomplet: "incomplet" };
+const COULEURS_NOTES = ["#fff3b0", "#ffd6e0", "#cfe8ff", "#d4f5d0", "#e9e4dc"];
+
+const separer = (cle) => [cle.slice(0, cle.indexOf(":")), cle.slice(cle.indexOf(":") + 1)];
+
+export function contenuInspecteur(ed) {
+  const cles = [...ed.plan.selection];
+  if (!cles.length) return panneauToile(ed);
+  if (cles.length > 1) return panneauMultiple(ed, cles);
+  const [genre, id] = separer(cles[0]);
+  if (genre === "noeud") return panneauNoeud(ed, id);
+  if (genre === "note") return panneauNote(ed, id);
+  if (genre === "cadre") return panneauCadre(ed, id);
+  return panneauLien(ed, id);
+}
+
+function poignee(ed) {
+  return el("button", { class: "poignee-panneau", "aria-label": "fermer le panneau", onclick: () => ed.ouvrirPanneau(false) });
+}
+
+// --- la toile ---------------------------------------------------------------------
+function panneauToile(ed) {
+  const nom = el("input", { type: "text", value: ed.toile.nom || "", maxlength: 120, "aria-label": "nom de la toile" });
+  nom.addEventListener("change", () => ed.modifier((t) => { t.nom = nom.value.trim(); }));
+  const ancien = ed.ancien.length ? el("details", { class: "section" },
+    el("summary", {}, "Résultats de l'ancienne interface"),
+    el("p", { class: "discret" }, "G-code et aperçu produits avant la conversion en toile, gardés tels quels."),
+    ed.ancien.includes("compose.png") ? el("img", { class: "apercu-ancien", src: `/api/toiles/${ed.id}/ancien/compose.png`,
+                                                     alt: "ancien aperçu" }) : null,
+    el("ul", { class: "telechargements" }, ed.ancien.filter((f) => f !== "compose.png").map((f) =>
+      el("li", {}, el("a", { href: `/api/toiles/${ed.id}/ancien/${encodeURIComponent(f)}?telecharger` }, f))))) : null;
+  return el("div", { class: "panneau" }, poignee(ed),
+    el("h2", {}, "Toile"),
+    el("label", { class: "reglage" }, "nom", nom),
+    ed.blocExecution(),
+    el("details", { class: "section", open: true },
+      el("summary", {}, "Journal ",
+        el("a", { href: `/api/toiles/${ed.id}/journal.txt`, target: "_blank", class: "discret" }, "(fichier complet)")),
+      ed.journal),
+    ancien,
+    el("details", { class: "section aide" }, el("summary", {}, "Mode d'emploi"),
+      el("ul", {},
+        el("li", {}, "Ajouter un nœud : bouton ＋, double-clic (ou double-toucher) sur le fond, touche A."),
+        el("li", {}, "Brancher : toucher une sortie puis une entrée de la même couleur, ou glisser de l'une à l'autre. "
+                    + "Lâcher sur le fond ajoute un nœud déjà branché."),
+        el("li", {}, "Déplacer la vue : glisser le fond, deux doigts ou la molette pour zoomer ; ⤢ ou F pour tout voir."),
+        el("li", {}, "Menu : clic droit ou appui long. Plusieurs éléments : Maj + clic, ou le mode sélection ⬚."),
+        el("li", {}, "Ctrl+Z / Ctrl+Maj+Z : annuler / rétablir ; Ctrl+C, Ctrl+V, Ctrl+D ; Suppr."))));
+}
+
+// --- un nœud ----------------------------------------------------------------------
+function panneauNoeud(ed, id) {
+  const noeud = ed.toile.noeuds[id];
+  const type = typeNoeud(noeud.type);
+  if (!type) return el("div", { class: "panneau" }, poignee(ed), el("h2", {}, noeud.type),
+    el("p", { class: "erreur" }, "Type de nœud inconnu de ce serveur."),
+    el("button", { class: "danger", onclick: () => ed.supprimerSelection() }, "Supprimer"));
+  const etat = ed.etats[id] || {};
+  const titre = el("input", { type: "text", value: noeud.titre || "", placeholder: type.titre, maxlength: 80,
+                              "aria-label": "titre du nœud" });
+  titre.addEventListener("change", () => ed.modifier((t) => {
+    if (titre.value.trim()) t.noeuds[id].titre = titre.value.trim();
+    else delete t.noeuds[id].titre;
+  }));
+  const paletteTrouvee = (etat.resultat?.infos?.palette?.couleurs || []).filter((c) => "reference" in c).map((c) => c.hex);
+  const reglages = type.reglages.map((r) => controleReglage(r, valeurReglage(noeud, r),
+    (valeur) => ed.changerReglage(id, r.cle, valeur), {
+      paletteTrouvee,
+      choixImage: (valeur, changer) => choixImage(valeur, changer),
+      reinitialiser: () => { ed.changerReglage(id, r.cle, r.defaut); ed.selectionChangee(); },
+    }));
+  return el("div", { class: "panneau" }, poignee(ed),
+    el("div", { class: "entete-panneau" }, el("h2", {}, type.titre), badgeEtatNoeud(etat, id)),
+    el("p", { class: "discret categorie" }, `${type.categorie} · ${id}`),
+    etat.erreur ? el("p", { class: "erreur" }, etat.erreur) : null,
+    el("div", { class: "actions" },
+      el("button", { class: "principal", disabled: ed.actif || etat.etat === "incomplet",
+                     onclick: () => ed.executer(id) }, "▶ Exécuter jusqu'ici"),
+      el("button", { disabled: ed.actif || etat.etat === "incomplet", title: "recalculer ce nœud même s'il est à jour",
+                     onclick: () => ed.executer(id, true) }, "⟳"),
+      el("button", { onclick: () => ed.dupliquer() }, "Dupliquer"),
+      el("button", { class: "danger", onclick: () => ed.supprimerSelection() }, "Supprimer")),
+    type.description ? el("details", { class: "section" }, el("summary", {}, "À quoi sert ce nœud"),
+      el("p", {}, type.description)) : null,
+    el("label", { class: "reglage" }, "titre affiché", titre),
+    reglages.length ? el("section", { class: "section reglages" }, el("h3", {}, "Réglages"), reglages) : null,
+    type.entrees.length ? sectionEntrees(ed, id, type) : null,
+    resultatsNoeud(ed, id));
+}
+
+export function badgeEtatNoeud(etat, id) {
+  const code = etat?.etat || "jamais";
+  return el("span", { class: `badge etat-${code}`, dataset: { etatNoeud: id } }, LIBELLES_ETAT[code]);
+}
+
+function choixImage(valeur, changer) {
+  const conteneur = el("div", { class: "choix-image" });
+  const dessiner = (ident) => conteneur.replaceChildren(
+    ident ? el("img", { src: urlVignette(ident), alt: "image choisie" }) : el("span", { class: "discret" }, "aucune image"),
+    el("button", { onclick: async () => {
+      const choisie = await choisirImage();
+      if (choisie) { changer(choisie); dessiner(choisie); }
+    } }, ident ? "Changer d'image…" : "Choisir une image…"));
+  dessiner(valeur);
+  return conteneur;
+}
+
+function sectionEntrees(ed, id, type) {
+  const noeud = ed.toile.noeuds[id];
+  const deplacer = (port, i, sens) => ed.modifier((t) => {
+    const liens = t.noeuds[id].entrees[port];
+    [liens[i], liens[i + sens]] = [liens[i + sens], liens[i]];
+  });
+  const retirer = (port, i) => ed.modifier((t) => { t.noeuds[id].entrees[port].splice(i, 1); });
+  return el("section", { class: "section entrees" }, el("h3", {}, "Entrées"),
+    type.entrees.map((p) => {
+      const liens = noeud.entrees?.[p.nom] || [];
+      return el("div", { class: "entree-panneau" },
+        el("div", { class: "entree-titre" }, el("span", { class: `pastille-type type-${p.type}` }),
+          el("strong", {}, p.libelle), el("span", { class: "discret" }, ` ${libelleTypeDonnees(p.type)}`),
+          p.optionnel ? el("span", { class: "discret" }, " · facultative") : null),
+        el("ol", {}, liens.map((lien, i) => {
+          const source = ed.toile.noeuds[lien.noeud];
+          const typeSource = typeNoeud(source?.type);
+          const port = typeSource?.sorties.find((s) => s.nom === lien.port);
+          return el("li", {},
+            el("span", {}, `${source?.titre || typeSource?.titre || lien.noeud} · ${port?.libelle || lien.port}`),
+            liens.length > 1 ? el("button", { class: "petit", title: "monter", disabled: i === 0,
+                                              onclick: () => deplacer(p.nom, i, -1) }, "↑") : null,
+            liens.length > 1 ? el("button", { class: "petit", title: "descendre", disabled: i === liens.length - 1,
+                                              onclick: () => deplacer(p.nom, i, 1) }, "↓") : null,
+            el("button", { class: "petit", title: "retirer la flèche", onclick: () => retirer(p.nom, i) }, "✕"));
+        })),
+        (p.multiple || !liens.length) ? el("button", { class: "petit", onclick: () => {
+          ed.plan.commencerConnexion({ cote: "entree", noeud: id, port: p.nom, type: p.type });
+          if (matchMedia("(max-width: 900px)").matches) ed.ouvrirPanneau(false);
+        } }, liens.length ? "+ brancher une autre sortie" : "+ brancher…") : null);
+    }));
+}
+
+export function resultatsNoeud(ed, id) {
+  const section = el("section", { class: "section resultats", dataset: { resultats: id } });
+  const noeud = ed.toile.noeuds[id];
+  const type = typeNoeud(noeud?.type);
+  const etat = ed.etats[id] || {};
+  const r = etat.resultat;
+  section.append(el("h3", {}, "Résultats"));
+  if (!type || !r) {
+    section.append(el("p", { class: "discret" }, "Pas encore calculé."));
+    return section;
+  }
+  section.append(el("p", { class: "discret" },
+    etat.etat === "perime" ? "Calculé avec d'anciens réglages ou d'anciennes entrées. " : "",
+    `Calculé le ${r.fin.slice(8, 10)}/${r.fin.slice(5, 7)} à ${r.fin.slice(11, 16)} en ${r.duree} s.`));
+  for (const message of r.avertissements || []) section.append(el("p", { class: "avertissement" }, `⚠️ ${message}`));
+  const palette = r.infos?.palette;
+  if (palette) {
+    section.append(el("div", { class: "palette-trouvee" }, palette.couleurs.map((c) =>
+      el("span", { title: `${c.hex} : ${(100 * c.part).toFixed(1)} %` }, pastille(c.hex), `${(100 * c.part).toFixed(0)} %`)),
+      el("span", { class: "discret" }, `papier ${(100 * palette.papier).toFixed(0)} %`)));
+  }
+  if (r.infos?.facteur_mm) section.append(el("p", { class: "discret" }, `${r.infos.facteur_mm.toPrecision(4)} mm par unité du tracé`));
+  for (const sortie of type.sorties) {
+    const calques = r.sorties?.[sortie.nom] || [];
+    section.append(el("h4", {}, `${sortie.libelle} `, el("span", { class: "discret" }, `(${calques.length})`)));
+    if (sortie.type === "gcode") {
+      section.append(el("ul", { class: "telechargements" }, calques.map((c) => el("li", {},
+        pastille(c.meta?.encre?.hex),
+        el("a", { href: `${urlFichier(ed.id, id, r.empreinte, c.fichier)}?telecharger` }, c.fichier)))));
+      if (calques.length) {
+        section.append(el("a", { class: "bouton-lien", href: `/api/toiles/${ed.id}/gcode.zip?noeud=${encodeURIComponent(id)}` },
+          "Télécharger tout le G-code (zip)"));
+      }
+      continue;
+    }
+    section.append(el("div", { class: "galerie" }, calques.map((c) => {
+      const fichier = urlFichier(ed.id, id, r.empreinte, c.fichier);
+      const source = sortie.type === "traces" ? fichier : urlMiniature(ed.id, id, r.empreinte, c.fichier, 300);
+      return el("figure", {},
+        el("button", { class: "vignette-resultat", title: c.nom, onclick: () => ouvrirVisionneuse({
+          titre: `${type.titre} · ${c.nom}`, source: sortie.type === "luminosite" ? urlMiniature(ed.id, id, r.empreinte, c.fichier, 2000) : fichier,
+          telechargement: `${fichier}?telecharger` }) },
+          el("img", { src: source, alt: c.nom, loading: "lazy" })),
+        el("figcaption", {}, c.meta?.encre ? pastille(c.meta.encre.hex) : null, el("span", {}, c.nom)));
+    })));
+  }
+  return section;
+}
+
+// --- notes, cadres, flèches, sélection multiple ------------------------------------
+function choixCouleur(actuelle, changer) {
+  return el("div", { class: "choix-couleurs" }, COULEURS_NOTES.map((c) => el("button", {
+    class: `pastille-bouton${c === actuelle ? " choisie" : ""}`, style: { background: c }, "aria-label": `couleur ${c}`,
+    onclick: (e) => {
+      changer(c);
+      for (const b of e.target.parentElement.children) b.classList.toggle("choisie", b === e.target);
+    },
+  })));
+}
+
+function panneauNote(ed, id) {
+  const note = ed.toile.notes[id];
+  const texte = el("textarea", { rows: 6, maxlength: 5000, "aria-label": "texte de la note" }, note.texte || "");
+  texte.addEventListener("input", () => ed.modifier((t) => { t.notes[id].texte = texte.value; }, { fusion: `note.${id}` }));
+  return el("div", { class: "panneau" }, poignee(ed), el("h2", {}, "Note"),
+    el("label", { class: "reglage" }, "texte", texte),
+    el("div", { class: "reglage" }, el("label", {}, "couleur"),
+      choixCouleur(note.couleur || COULEURS_NOTES[0], (c) => ed.modifier((t) => { t.notes[id].couleur = c; }))),
+    el("div", { class: "actions" }, el("button", { onclick: () => ed.dupliquer() }, "Dupliquer"),
+      el("button", { class: "danger", onclick: () => ed.supprimerSelection() }, "Supprimer")));
+}
+
+function panneauCadre(ed, id) {
+  const cadre = ed.toile.cadres[id];
+  const titre = el("input", { type: "text", value: cadre.titre || "", maxlength: 120, "aria-label": "titre du cadre" });
+  titre.addEventListener("input", () => ed.modifier((t) => { t.cadres[id].titre = titre.value; }, { fusion: `cadre.${id}` }));
+  return el("div", { class: "panneau" }, poignee(ed), el("h2", {}, "Cadre"),
+    el("p", { class: "discret" }, "Déplacer le cadre emporte les nœuds et les notes qu'il contient entièrement."),
+    el("label", { class: "reglage" }, "titre", titre),
+    el("div", { class: "reglage" }, el("label", {}, "couleur"),
+      choixCouleur(cadre.couleur, (c) => ed.modifier((t) => { t.cadres[id].couleur = c; }))),
+    el("div", { class: "actions" }, el("button", { class: "danger", onclick: () => ed.supprimerSelection() }, "Supprimer")));
+}
+
+function panneauLien(ed, cle) {
+  const [source, portSource, cible, portCible] = JSON.parse(cle);
+  const decrire = (id, port, cote) => {
+    const noeud = ed.toile.noeuds[id];
+    const type = typeNoeud(noeud?.type);
+    const p = type?.[cote].find((x) => x.nom === port);
+    return `${noeud?.titre || type?.titre || id} · ${p?.libelle || port}`;
+  };
+  return el("div", { class: "panneau" }, poignee(ed), el("h2", {}, "Flèche"),
+    el("p", {}, el("span", { class: "discret" }, "de "), decrire(source, portSource, "sorties")),
+    el("p", {}, el("span", { class: "discret" }, "vers "), decrire(cible, portCible, "entrees")),
+    el("div", { class: "actions" }, el("button", { class: "danger", onclick: () => ed.supprimerSelection() }, "Supprimer la flèche")));
+}
+
+function panneauMultiple(ed, cles) {
+  return el("div", { class: "panneau" }, poignee(ed), el("h2", {}, `${cles.length} éléments sélectionnés`),
+    el("div", { class: "actions" },
+      el("button", { onclick: () => ed.dupliquer() }, "Dupliquer"),
+      el("button", { onclick: () => ed.copier() }, "Copier"),
+      el("button", { onclick: () => ed.ajouterCadre() }, "Entourer d'un cadre"),
+      el("button", { class: "danger", onclick: () => ed.supprimerSelection() }, "Supprimer")));
+}

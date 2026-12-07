@@ -12,7 +12,7 @@
   "separation": {
    "type": "separation_couleurs",
    "position": [
-    300,
+    260,
     0
    ],
    "entrees": {
@@ -27,7 +27,7 @@
   "normalisation": {
    "type": "normalisation_couleurs",
    "position": [
-    600,
+    520,
     0
    ],
    "entrees": {
@@ -48,7 +48,7 @@
   "gravure": {
    "type": "gmic:fx_engrave",
    "position": [
-    900,
+    780,
     0
    ],
    "reglages": {
@@ -71,7 +71,7 @@
   "tramage": {
    "type": "gmic:fx_ditheredbw",
    "position": [
-    1200,
+    1040,
     0
    ],
    "reglages": {
@@ -91,7 +91,7 @@
   "vectorisation": {
    "type": "autotrace",
    "position": [
-    1500,
+    1300,
     0
    ],
    "entrees": {
@@ -106,7 +106,7 @@
   "gcode": {
    "type": "gcode",
    "position": [
-    1800,
+    1560,
     0
    ],
    "reglages": {
@@ -124,7 +124,7 @@
   "rendu": {
    "type": "rendu",
    "position": [
-    2100,
+    1820,
     0
    ],
    "entrees": {

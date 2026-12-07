@@ -36,6 +36,63 @@ CAS = {
 }
 
 
+# Les mêmes cas avec le moteur de la toile : modèle et réglages qui
+# reproduisent la configuration de l'ancien pipeline.
+CAS_TOILE = {
+    "cmjn_defaut": ("cmjn", {}),
+    "cmjn_3_niveaux": ("cmjn", {"niveaux": {"nombre": 3}}),
+    "cmjn_y_inverse": ("cmjn", {"gcode": {"inverser_y": True}}),
+    "couleurs_auto": ("couleurs", {}),
+    "couleurs_palette": ("couleurs", {"separation": {"palette": CAS["couleurs_palette"][1]["couleurs_palette"]}}),
+    "couleurs_x2": ("couleurs", {"separation": {"agrandissement": 2.0}}),
+    "couleurs_sans_normalisation": ("couleurs", {"normalisation": {"amplitude": 0}}),
+}
+COMMUN_TOILE = {"image": {"cote_max": 0}, "gcode": {"taille_mode": "mm_par_px", "taille_valeur": 0.5}}
+# Dossier de l'ancien pipeline → nœud de la toile qui produit les mêmes fichiers
+DOSSIERS_NOEUDS = {"1-cmyk": "cmjn", "1-couleurs": "separation", "2-cut": "niveaux",
+                   "2-normalize": "normalisation", "3-engrave": "gravure", "4-deform": "deformation",
+                   "4-dither": "tramage", "5-vector": "vectorisation", "6-resize": "gcode",
+                   "7-gcode": "gcode", "8-preview": "rendu"}
+# Fichiers annexes de l'ancienne étape 6, que le nœud G-code garde en mémoire
+EXTENSIONS_INTERNES = (".sens", ".meme", ".meme2")
+
+
+def fichier_de_la_toile(chemin_ancien):
+    """(nœud, nom du fichier dans son résultat) d'un fichier de l'ancien pipeline."""
+    dossier, fichier = chemin_ancien.split("/")
+    if dossier == "1-cmyk":  # image_000000.png … image_000003.png : C, M, J, N
+        fichier = ["cyan", "magenta", "yellow", "black"][int(fichier[6:12])] + ".png"
+    return DOSSIERS_NOEUDS[dossier], fichier.removeprefix("image_")
+
+
+def executer_cas_toile(nom, dossier):
+    """Exécute le cas `nom` avec le moteur de la toile dans `dossier` et
+    renvoie {chemin de l'ancien pipeline : sha256 du fichier correspondant,
+    ou None s'il manque}, pour les fichiers de la référence."""
+    from moteur import execution, toile
+    from moteur.bibliotheque import Bibliotheque
+
+    dossier = Path(dossier)
+    dossier.mkdir(parents=True, exist_ok=True)
+    image_test(dossier / "entree.png")
+    bibliotheque = Bibliotheque(dossier / "bibliotheque")
+    fiche = bibliotheque.ajouter_fichier(dossier / "entree.png")
+    modele, reglages = CAS_TOILE[nom]
+    reglages = {n: {**COMMUN_TOILE.get(n, {}), **reglages.get(n, {})} for n in {*COMMUN_TOILE, *reglages}}
+    t = toile.instancier_modele(modele, fiche["id"], nom, reglages)
+    env = execution.Environnement(bibliotheque)
+    execution.executer(t, dossier / "toile", env)
+    etats = execution.etats(t, dossier / "toile", env)
+    empreintes = {}
+    for chemin in lire_empreintes()[nom]:
+        if chemin.endswith(EXTENSIONS_INTERNES):
+            continue
+        noeud, fichier = fichier_de_la_toile(chemin)
+        f = Path(etats[noeud]["resultat"]["dossier"]) / fichier
+        empreintes[chemin] = hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else None
+    return empreintes
+
+
 def image_test(chemin):
     """La moitié gauche (photo d'origine) de l'exemple du pont, en 240 × 120."""
     with Image.open(RACINE / "exemples" / "pont.png") as img:

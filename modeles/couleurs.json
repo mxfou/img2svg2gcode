@@ -1,0 +1,140 @@
+{
+ "titre": "Couleurs",
+ "description": "L'image est découpée en aplats, un par stylo de la palette (trouvée automatiquement ou imposée) : chaque couleur est tracée telle quelle.",
+ "noeuds": {
+  "image": {
+   "type": "image",
+   "position": [
+    0,
+    0
+   ]
+  },
+  "separation": {
+   "type": "separation_couleurs",
+   "position": [
+    300,
+    0
+   ],
+   "entrees": {
+    "image": [
+     {
+      "noeud": "image",
+      "port": "image"
+     }
+    ]
+   }
+  },
+  "normalisation": {
+   "type": "normalisation_couleurs",
+   "position": [
+    600,
+    0
+   ],
+   "entrees": {
+    "couleurs": [
+     {
+      "noeud": "separation",
+      "port": "couleurs"
+     }
+    ],
+    "luminosite": [
+     {
+      "noeud": "separation",
+      "port": "luminosite"
+     }
+    ]
+   }
+  },
+  "gravure": {
+   "type": "gmic:fx_engrave",
+   "position": [
+    900,
+    0
+   ],
+   "reglages": {
+    "radius": 0.48,
+    "density": 50.0,
+    "coherence": 18.0,
+    "threshold": 40.0,
+    "minimal_area": 5,
+    "flat_regions_removal": 0.1
+   },
+   "entrees": {
+    "images": [
+     {
+      "noeud": "normalisation",
+      "port": "couleurs"
+     }
+    ]
+   }
+  },
+  "tramage": {
+   "type": "gmic:fx_ditheredbw",
+   "position": [
+    1200,
+    0
+   ],
+   "reglages": {
+    "brightness": -7.8,
+    "contrast": 100.0,
+    "gamma": -9.4
+   },
+   "entrees": {
+    "images": [
+     {
+      "noeud": "gravure",
+      "port": "images"
+     }
+    ]
+   }
+  },
+  "vectorisation": {
+   "type": "autotrace",
+   "position": [
+    1500,
+    0
+   ],
+   "entrees": {
+    "images": [
+     {
+      "noeud": "tramage",
+      "port": "images"
+     }
+    ]
+   }
+  },
+  "gcode": {
+   "type": "gcode",
+   "position": [
+    1800,
+    0
+   ],
+   "reglages": {
+    "nettoyage": 1.0
+   },
+   "entrees": {
+    "traces": [
+     {
+      "noeud": "vectorisation",
+      "port": "traces"
+     }
+    ]
+   }
+  },
+  "rendu": {
+   "type": "rendu",
+   "position": [
+    2100,
+    0
+   ],
+   "entrees": {
+    "gcode": [
+     {
+      "noeud": "gcode",
+      "port": "gcode"
+     }
+    ]
+   }
+  }
+ }
+}

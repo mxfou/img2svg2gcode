@@ -1,0 +1,219 @@
+"""Moteur de la toile : validation, cache, états, erreurs, catalogue G'MIC."""
+
+import copy
+import io
+import json
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from moteur import execution, registre, toile, versions_noeuds
+from moteur.donnees import ConflitRevision, Donnees
+from moteur.noeuds import outils
+from moteur.resultats import Resultats
+
+
+@pytest.fixture
+def donnees(tmp_path):
+    return Donnees(tmp_path / "donnees")
+
+
+def _image(donnees, largeur=60, hauteur=40):
+    """Dégradé de rouge et de bleu sur fond blanc, ajouté à la bibliothèque."""
+    img = np.full((hauteur, largeur, 3), 255, dtype=np.uint8)
+    img[:, : largeur // 2] = (200, 30, 30)
+    img[:, largeur // 2:, 2] = np.linspace(80, 220, largeur - largeur // 2, dtype=np.uint8)
+    img[:, largeur // 2:, :2] = 40
+    tampon = io.BytesIO()
+    Image.fromarray(img).save(tampon, "PNG")
+    return donnees.bibliotheque.ajouter(tampon.getvalue(), {"nom": "essai.png"})["id"]
+
+
+def _toile_couleurs(donnees, **reglages):
+    t = toile.instancier_modele("couleurs", _image(donnees), "essai", {
+        "gcode": {"taille_valeur": 60.0}, "separation": {"palette": ["#c81e1e", "#2828b4"]}, **reglages})
+    return t, donnees.creer(t)
+
+
+def _plan(donnees, t, ident, **kw):
+    return execution.planifier(t, donnees.dossier_toile(ident), donnees.env, **kw)["noeuds"]
+
+
+def test_cache_seul_l_aval_d_un_reglage_change_est_recalcule(donnees):
+    t, ident = _toile_couleurs(donnees)
+    dossier = donnees.dossier_toile(ident)
+    execution.executer(t, dossier, donnees.env)
+    assert _plan(donnees, t, ident) == []
+    etats = execution.etats(t, dossier, donnees.env)
+    assert {e["etat"] for e in etats.values()} == {"a_jour"}
+    assert [c["nom"] for c in etats["gcode"]["resultat"]["sorties"]["gcode"]] == \
+        ["couleur1_c81e1e", "couleur2_2828b4"]
+
+    t["noeuds"]["gravure"]["reglages"]["density"] = 80.0
+    assert _plan(donnees, t, ident) == ["gravure", "tramage", "vectorisation", "gcode", "rendu"]
+    assert _plan(donnees, t, ident, cible="tramage") == ["gravure", "tramage"]
+    etats = execution.etats(t, dossier, donnees.env)
+    assert etats["gravure"]["etat"] == "perime" and etats["normalisation"]["etat"] == "a_jour"
+    # forcer ne recalcule que la cible
+    t["noeuds"]["gravure"]["reglages"]["density"] = 50.0
+    assert _plan(donnees, t, ident, cible="gravure", forcer=True) == ["gravure"]
+
+
+def test_un_echec_ne_laisse_pas_de_resultat_partiel(donnees, monkeypatch):
+    t, ident = _toile_couleurs(donnees)
+    dossier = donnees.dossier_toile(ident)
+    execution.executer(t, dossier, donnees.env, cible="tramage")
+    autotrace = registre.type_noeud("autotrace")
+
+    def en_panne(ctx):
+        (ctx.dossier / "moitie.svg").write_text("<svg")
+        raise RuntimeError("panne")
+
+    monkeypatch.setattr(autotrace, "executer", en_panne)
+    with pytest.raises(RuntimeError):
+        execution.executer(t, dossier, donnees.env)
+    assert not (dossier / "resultats" / "vectorisation").exists() or \
+        not any((dossier / "resultats" / "vectorisation").iterdir())
+    assert execution.etats(t, dossier, donnees.env)["tramage"]["etat"] == "a_jour"
+
+
+def test_dossier_temporaire_d_un_arret_brutal_efface(tmp_path):
+    resultats = Resultats(tmp_path)
+    temporaire = resultats.preparer("n1")
+    (temporaire / "a.png").write_bytes(b"x")
+    resultats.nettoyer({"n1"})
+    assert not temporaire.exists()
+
+
+def test_nouvelle_stdlib_rend_les_noeuds_gmic_perimes(donnees, monkeypatch):
+    t, ident = _toile_couleurs(donnees)
+    dossier = donnees.dossier_toile(ident)
+    execution.executer(t, dossier, donnees.env, cible="separation")
+    monkeypatch.setitem(outils._STDLIB, "sha256", "autre_version")
+    etats = execution.etats(t, dossier, donnees.env)
+    assert etats["image"]["etat"] == "a_jour" and etats["separation"]["etat"] == "perime"
+
+
+def test_noeud_incomplet(donnees):
+    t, ident = _toile_couleurs(donnees)
+    t["noeuds"]["gcode"]["entrees"] = {}
+    t = toile.valider(t)[0]
+    etats = execution.etats(t, donnees.dossier_toile(ident), donnees.env)
+    assert etats["gcode"]["etat"] == "incomplet" and "non branchée" in etats["gcode"]["erreur"]
+    assert etats["rendu"]["etat"] == "incomplet"
+    with pytest.raises(ValueError, match="ne peut pas s'exécuter"):
+        _plan(donnees, t, ident, cible="rendu")
+    plan = execution.planifier(t, donnees.dossier_toile(ident), donnees.env)
+    assert plan["ignores"][0][0] == "rendu" and "vectorisation" in plan["noeuds"]
+
+
+def test_validation_des_toiles(donnees):
+    t, _ = _toile_couleurs(donnees)
+
+    def invalide(modifier, message):
+        copie = copy.deepcopy(t)
+        modifier(copie)
+        with pytest.raises(ValueError, match=message):
+            toile.valider(copie)
+
+    invalide(lambda c: c["noeuds"]["gravure"]["entrees"].update(
+        images=[{"noeud": "separation", "port": "luminosite"}]), "attend des images")
+    invalide(lambda c: c["noeuds"]["separation"]["entrees"].update(
+        image=[{"noeud": "image", "port": "image"}, {"noeud": "rendu", "port": "apercu"}]), "qu'une flèche")
+    invalide(lambda c: c["noeuds"]["gravure"]["entrees"]["images"].append(
+        {"noeud": "normalisation", "port": "couleurs"}), "en double")
+    invalide(lambda c: c["noeuds"]["gravure"]["entrees"].update(
+        images=[{"noeud": "tramage", "port": "images"}]), "boucle")
+    invalide(lambda c: c["noeuds"]["gravure"]["reglages"].update(density=500), "au plus 200")
+    invalide(lambda c: c["noeuds"]["gravure"]["reglages"].update(inconnu=1), "réglages inconnus")
+    invalide(lambda c: c["noeuds"]["gravure"].update(type="nexiste_pas"), "type de nœud inconnu")
+    copie = copy.deepcopy(t)
+    copie["noeuds"]["gravure"]["reglages"]["ancien"] = 1
+    _, avertissements = toile.valider(copie, strict=False)
+    assert "ancien" in avertissements[0]
+
+
+def test_reglages_types():
+    r = registre.Reglage("t", "texte", "texte", "")
+    with pytest.raises(ValueError):
+        r.valider('a"b')
+    with pytest.raises(ValueError):
+        r.valider("$HOME")
+    assert registre.Reglage("e", "entier", "entier", 0, 0, 10).valider(3.0) == 3
+    with pytest.raises(ValueError):
+        registre.Reglage("e", "entier", "entier", 0, 0, 10).valider(True)
+    assert registre.Reglage("p", "palette", "palette", []).valider(["#FF0000"]) == ["#ff0000"]
+
+
+def test_filtre_gmic_commande_et_plusieurs_sorties(donnees):
+    """La commande suit l'ordre des arguments du filtre ; un filtre qui
+    produit deux images par calque donne deux calques."""
+    engrave = registre.type_noeud("gmic:fx_engrave")
+    reglages, _ = engrave.valider_reglages({"radius": 0.48, "minimal_area": 5, "flat_regions_removal": 0.1})
+    assert engrave.commande(reglages) == "fx_engrave 0.48,50.0,0.0,8.0,40.0,5,0.1,0,10.0,1,0.0,0.0,0.0,1"
+    t = toile.nouvelle_toile("essai")
+    t["noeuds"] = {
+        "image": {"type": "image", "reglages": {"image": _image(donnees), "cote_max": 0}},
+        "gravure": {"type": "gmic:fx_engrave", "reglages": {"add_color_background": True},
+                    "entrees": {"images": [{"noeud": "image", "port": "image"}]}},
+    }
+    t = toile.valider(t)[0]
+    ident = donnees.creer(t)
+    execution.executer(t, donnees.dossier_toile(ident), donnees.env)
+    sortie = execution.etats(t, donnees.dossier_toile(ident), donnees.env)["gravure"]["resultat"]
+    noms = [c["nom"] for c in sortie["sorties"]["images"]]
+    assert noms == ["image_1", "image_2"]
+
+
+def test_deux_fleches_apportant_le_meme_nom(donnees):
+    t = toile.nouvelle_toile("essai")
+    image = _image(donnees)
+    t["noeuds"] = {
+        "a": {"type": "image", "reglages": {"image": image}},
+        "b": {"type": "image", "reglages": {"image": image, "cote_max": 30}},
+        "niveaux": {"type": "niveaux", "reglages": {"nombre": 2},
+                    "entrees": {"images": [{"noeud": "a", "port": "image"}, {"noeud": "b", "port": "image"}]}},
+    }
+    t = toile.valider(t)[0]
+    ident = donnees.creer(t)
+    execution.executer(t, donnees.dossier_toile(ident), donnees.env)
+    sortie = execution.etats(t, donnees.dossier_toile(ident), donnees.env)["niveaux"]["resultat"]
+    assert [c["nom"] for c in sortie["sorties"]["niveaux"]] == ["image_0", "image_50", "image_2_0", "image_2_50"]
+
+
+def test_revision_et_conflit(donnees):
+    t, ident = _toile_couleurs(donnees)
+    assert donnees.lire(ident)["revision"] == 1
+    nouvelle = donnees.enregistrer(ident, donnees.lire(ident), revision_attendue=1)
+    assert nouvelle["revision"] == 2 and "cree" in donnees.lire(ident)
+    with pytest.raises(ConflitRevision):
+        donnees.enregistrer(ident, t, revision_attendue=1)
+
+
+def test_bibliotheque_formats_et_empreinte(donnees):
+    tampon = io.BytesIO()
+    Image.new("RGB", (8, 6), (10, 20, 30)).save(tampon, "BMP")
+    fiche = donnees.bibliotheque.ajouter(tampon.getvalue(), {"nom": "a.bmp"})
+    assert fiche["ext"] == "png" and (fiche["largeur"], fiche["hauteur"]) == (8, 6)
+    chemin, _ = donnees.bibliotheque.chemin_image(fiche["id"])
+    import hashlib
+    assert fiche["empreinte"] == hashlib.sha256(chemin.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="illisible"):
+        donnees.bibliotheque.ajouter(b"pas une image")
+
+
+def test_catalogue_gmic():
+    catalogue = json.loads(open("moteur/noeuds/catalogue_gmic.json", encoding="utf-8").read())
+    assert len(catalogue["filtres"]) > 400
+    types = registre.types()
+    assert "gmic:fx_engrave" in types and "gmic:fx_ditheredbw" in types
+    # une couleur occupe 4 arguments, un point 2
+    damier = types["gmic:fx_chessboard"]
+    assert damier.commande(damier.valider_reglages({})[0]).count(",") == 13
+
+
+def test_versions_des_noeuds_a_jour():
+    """Le code d'un type de nœud n'a pas changé sans que sa version soit
+    montée (sinon d'anciens résultats seraient réutilisés en silence)."""
+    assert versions_noeuds.problemes() == []

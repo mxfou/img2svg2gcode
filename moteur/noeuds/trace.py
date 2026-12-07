@@ -1,0 +1,168 @@
+"""Nœuds de tracé : vectorisation AutoTrace, G-code et rendu du G-code."""
+
+import os
+
+import img_process as ip
+from moteur.execution import versions
+from moteur.noeuds.outils import encre, executer_en_parallele
+from moteur.registre import Port, Reglage, TypeNoeud, enregistrer
+
+
+class Vectorisation(TypeNoeud):
+    id = "autotrace"
+    titre = "Vectorisation (AutoTrace)"
+    categorie = "Tracé"
+    description = ("Suit le milieu des traits noirs (lignes médianes, mode centerline) : chaque "
+                   "calque en noir et blanc devient un tracé SVG.")
+    entrees = (Port("images", "images", "calques"),)
+    sorties = (Port("traces", "traces", "tracés"),)
+    fonctions = (ip._vectoriser_un_fichier,)
+
+    def empreinte_extra(self, reglages, env):
+        return versions("pyautotrace", "numpy", "pillow")
+
+    def executer(self, ctx):
+        calques = ctx.entrees["images"]
+        print(f"vectorisation de {len(calques)} fichiers")
+        executer_en_parallele(ip._vectoriser_un_fichier,
+                              [(c["chemin"], ctx.chemin(f"{c['nom']}.svg"), c["nom"]) for c in calques])
+        for c in calques:
+            ctx.ajouter("traces", f"{c['nom']}.svg", c["nom"], c["meta"])
+
+
+def _preparer_encre(args):
+    """Worker : tracé optimisé (SVG en mm) et G-code d'une encre. Retourne
+    False si aucun trait ne reste après le nettoyage."""
+    (nom, fichiers, facteur, nettoyage, approximation, dossier,
+     hauteur_deplacement, hauteur_ecriture, inverser_y) = args
+    resultat = ip.optimiser_traces(fichiers, facteur, nettoyage, approximation, nom)
+    if resultat is None:
+        return False
+    segments = resultat["segments"]
+    ip._ecrire_svg_segments(os.path.join(dossier, f"{nom}.svg"), segments, resultat["attributs_svg"])
+    lignes = ip.lignes_gcode(
+        [(float(s.start.real), float(s.start.imag), float(s.end.real), float(s.end.imag)) for s in segments],
+        resultat["meme_point_final"], float(resultat["attributs_svg"]["height"]),
+        hauteur_deplacement, hauteur_ecriture, inverser_y)
+    with open(os.path.join(dossier, f"{nom}.gcode"), "w", encoding="utf-8") as f:
+        f.writelines(lignes)
+    print(f"gcode : {nom} → terminé")
+    return True
+
+
+class GCode(TypeNoeud):
+    id = "gcode"
+    titre = "G-code"
+    categorie = "Tracé"
+    description = ("Met les tracés à la taille du dessin, supprime les traits trop courts, ordonne les "
+                   "traits pour réduire les déplacements à vide et écrit un G-code par encre.")
+    entrees = (Port("traces", "traces", "tracés"),)
+    sorties = (Port("gcode", "gcode", "G-code"), Port("traces", "traces", "tracés en mm"))
+    reglages = (
+        Reglage("taille_mode", "taille du dessin donnée par", "option", "largeur_mm",
+                choix=(("largeur_mm", "sa largeur (mm)"), ("hauteur_mm", "sa hauteur (mm)"),
+                       ("mm_par_px", "un facteur (mm par pixel de l'image source)"))),
+        Reglage("taille_valeur", "taille du dessin", "reel", 200.0, 0.001, 10000, 0.1),
+        Reglage("nettoyage", "longueur min des traits (mm)", "reel", 1.0, 0, 50, 0.1),
+        Reglage("approximation", "longueur des segments d'approximation des courbes (mm)", "reel", 0.5,
+                0.01, 2, 0.01),
+        Reglage("hauteur_deplacement", "hauteur de déplacement à vide (mm)", "reel", 2.0, 1, 15, 1),
+        Reglage("hauteur_ecriture", "hauteur d'écriture (mm)", "reel", -2.0, -10, 0, 0.1),
+        Reglage("inverser_y", "inverser l'axe Y (origine en bas à gauche, convention CNC)", "booleen", False),
+    )
+    fonctions = (_preparer_encre, ip.optimiser_traces, ip._construire_arbre, ip._ecrire_svg_segments,
+                 ip.lignes_gcode, ip._nombre_gcode)
+
+    def empreinte_extra(self, reglages, env):
+        return versions("svgpathtools", "scipy", "numpy")
+
+    @staticmethod
+    def facteur(reglages, calque):
+        """mm par unité du SVG, d'après le premier tracé. En mm par pixel, le
+        facteur se rapporte à l'image source : un tracé fait sur une image
+        agrandie est réduit d'autant, et le dessin garde sa taille."""
+        with open(calque["chemin"], encoding="utf-8") as f:
+            debut = f.read(2000)
+        largeur = ip._MOTIF_LARGEUR_SVG.search(debut)
+        hauteur = ip._MOTIF_HAUTEUR_SVG.search(debut)
+        if not largeur or not hauteur:
+            raise ValueError(f"{calque['nom']} : largeur ou hauteur du SVG introuvable")
+        largeur, hauteur = float(largeur.group(1)), float(hauteur.group(1))
+        mode, valeur = reglages["taille_mode"], reglages["taille_valeur"]
+        if mode == "largeur_mm":
+            return valeur / largeur
+        if mode == "hauteur_mm":
+            return valeur / hauteur
+        facteur = valeur
+        source = calque["meta"].get("largeur_source_px")
+        if source and largeur != float(source):
+            facteur *= float(source) / largeur
+        return facteur
+
+    def executer(self, ctx):
+        r = ctx.reglages
+        calques = ctx.entrees["traces"]
+        if not calques:
+            ctx.avertir("aucun tracé reçu")
+            return
+        facteur = self.facteur(r, calques[0])
+        groupes = {}
+        for calque in calques:  # un G-code par encre, ses calques dans l'ordre reçu
+            groupes.setdefault(encre(calque), []).append(calque)
+        print(f"G-code de {len(groupes)} encres, {facteur:.6g} mm par unité du tracé")
+        produits = executer_en_parallele(_preparer_encre, [
+            (nom, [c["chemin"] for c in membres], facteur, r["nettoyage"], r["approximation"],
+             str(ctx.dossier), r["hauteur_deplacement"], r["hauteur_ecriture"], r["inverser_y"])
+            for nom, membres in groupes.items()])
+        for (nom, membres), produit in zip(groupes.items(), produits):
+            if not produit:
+                ctx.avertir(f"{nom} : aucun trait après le nettoyage")
+                continue
+            meta = {"encre": membres[0]["meta"].get("encre") or {"nom": nom}}
+            ctx.ajouter("gcode", f"{nom}.gcode", nom, meta)
+            ctx.ajouter("traces", f"{nom}.svg", nom, meta)
+        ctx.infos["facteur_mm"] = facteur
+
+
+class Rendu(TypeNoeud):
+    id = "rendu"
+    titre = "Rendu du G-code"
+    categorie = "Tracé"
+    description = ("Dessine ce que tracera la machine : une image par encre et leur superposition, "
+                   "comme des encres qui se mélangent.")
+    entrees = (Port("gcode", "gcode", "G-code"),)
+    sorties = (Port("apercu", "images", "superposition"), Port("couches", "images", "une image par encre"))
+    reglages = (
+        Reglage("dpi", "résolution (dpi)", "entier", 150, 50, 600, 10),
+        Reglage("marge_mm", "marge (mm)", "reel", 10.0, 0, 50, 1),
+        Reglage("epaisseur_trait_mm", "largeur du trait du stylo (mm)", "reel", 0.5, 0.05, 3, 0.05),
+        Reglage("afficher_deplacements", "afficher les déplacements à vide", "booleen", False),
+    )
+    fonctions = (ip.rendre_gcode, ip._analyser_gcode_etape8, ip._rendre_couleur_etape8, ip._parser_gcode,
+                 ip._ligne_pointillee)
+
+    def empreinte_extra(self, reglages, env):
+        return versions("pillow")
+
+    def executer(self, ctx):
+        r = ctx.reglages
+        entrees, encres = [], {}
+        for calque in ctx.entrees["gcode"]:
+            nom = encre(calque)
+            if nom == "compose" or nom in encres:
+                nom = f"{nom}_{len(encres) + 1}"
+            hexa = (calque["meta"].get("encre") or {}).get("hex") or "#000000"
+            encres[nom] = calque["meta"].get("encre") or {"nom": nom, "hex": hexa}
+            entrees.append((nom, calque["chemin"], tuple(int(hexa[i:i + 2], 16) for i in (1, 3, 5))))
+        rendus = ip.rendre_gcode(entrees, str(ctx.dossier), r["dpi"], r["marge_mm"], r["epaisseur_trait_mm"],
+                                 "white", r["afficher_deplacements"])
+        if not rendus:
+            ctx.avertir("aucun trait à dessiner")
+            return
+        ctx.ajouter("apercu", "compose.png", "compose")
+        for nom in rendus:
+            ctx.ajouter("couches", f"{nom}.png", nom, {"encre": encres[nom]})
+
+
+for _type in (Vectorisation, GCode, Rendu):
+    enregistrer(_type())

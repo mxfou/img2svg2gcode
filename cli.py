@@ -1086,9 +1086,96 @@ def construire_parser():
                        help="valeurs par défaut de quel mode")
     p_cfg.set_defaults(func=commande_config_defaut)
 
-    
-
+    ajouter_commandes_toile(sub)
     return parser
+
+
+# -----------------------------------------------------------------------------
+# Toile à nœuds
+# -----------------------------------------------------------------------------
+def _donnees(args):
+    from moteur.donnees import Donnees
+    return Donnees(args.donnees)
+
+
+def _valeur_reglage(texte):
+    """Valeur d'un --reglage : JSON si possible (nombres, true, listes…), sinon texte."""
+    try:
+        return json.loads(texte)
+    except ValueError:
+        return texte
+
+
+def commande_creer(args):
+    """Crée une toile à partir d'un modèle et d'une image ajoutée à la bibliothèque."""
+    from moteur import toile
+    donnees = _donnees(args)
+    fiche = donnees.bibliotheque.ajouter_fichier(args.entree)
+    reglages = {}
+    for texte in args.reglage or []:
+        cle, _, valeur = texte.partition("=")
+        noeud, _, nom = cle.partition(".")
+        if not nom or not _:
+            sys.exit(f"⚠️  réglage à donner sous la forme noeud.cle=valeur : {texte}")
+        reglages.setdefault(noeud, {})[nom] = _valeur_reglage(valeur)
+    try:
+        nouvelle = toile.instancier_modele(args.modele, fiche["id"], args.nom or fiche.get("nom", ""), reglages)
+    except ValueError as e:
+        sys.exit(f"⚠️  {e}")
+    print(donnees.creer(nouvelle))
+
+
+def commande_executer(args):
+    """Exécute une toile : tous ses nœuds terminaux, ou un seul nœud."""
+    from moteur import execution
+    donnees = _donnees(args)
+    try:
+        t = donnees.lire(args.toile)
+    except KeyError:
+        sys.exit(f"⚠️  toile introuvable : {args.toile}")
+    try:
+        execution.executer(t, donnees.dossier_toile(args.toile), donnees.env, args.noeud, args.forcer)
+    except ValueError as e:
+        sys.exit(f"⚠️  {e}")
+    print("✅ terminé")
+
+
+def commande_catalogue_gmic(args):
+    """Régénère le catalogue des filtres G'MIC (après une mise à jour de la stdlib)."""
+    from moteur.noeuds import gmic
+    catalogue = gmic.generer_catalogue()
+    print(f"{len(catalogue['filtres'])} filtres, {len(catalogue['exclus'])} exclus → {gmic.FICHIER_CATALOGUE}")
+
+
+def commande_versions_noeuds(args):
+    """Enregistre la version et l'empreinte du code de chaque type de nœud."""
+    from moteur import versions_noeuds
+    versions_noeuds.ecrire()
+    print(f"écrit : {versions_noeuds.FICHIER}")
+
+
+def ajouter_commandes_toile(sub):
+    p = sub.add_parser("creer", help="crée une toile à partir d'un modèle (cmjn, couleurs…) et d'une image")
+    p.add_argument("--modele", "-m", required=True, help="modèle de toile (dossier modeles/)")
+    p.add_argument("--entree", "-e", required=True, help="image ajoutée à la bibliothèque")
+    p.add_argument("--nom", help="nom de la toile (par défaut : celui de l'image)")
+    p.add_argument("--reglage", "-r", action="append", metavar="NOEUD.CLE=VALEUR",
+                   help="change un réglage du modèle (valeur JSON : 0.5, true, [\"#ff0000\"]…)")
+    p.add_argument("--donnees", help="dossier des données (toiles et bibliothèque)")
+    p.set_defaults(func=commande_creer)
+
+    p = sub.add_parser("executer", help="exécute une toile (tous les nœuds, ou un seul avec --noeud)")
+    p.add_argument("toile", help="identifiant de la toile")
+    p.add_argument("--noeud", "-n", help="n'exécute que ce nœud (et ce dont il dépend)")
+    p.add_argument("--forcer", action="store_true", help="recalcule le nœud même s'il est à jour")
+    p.add_argument("--donnees", help="dossier des données (toiles et bibliothèque)")
+    p.set_defaults(func=commande_executer)
+
+    p = sub.add_parser("catalogue-gmic", help="régénère le catalogue des filtres G'MIC")
+    p.set_defaults(func=commande_catalogue_gmic)
+
+    p = sub.add_parser("versions-noeuds", help="enregistre les versions des types de nœuds")
+    p.set_defaults(func=commande_versions_noeuds)
 
 
 # -----------------------------------------------------------------------------

@@ -263,12 +263,29 @@ def _generer_gcode_un_fichier(args):
     if len(segments) != len(meme_point):
         raise ValueError(f"{fichier_entree} : {len(segments)} segments mais "
                          f"{len(meme_point)} entrées dans le .meme2")
-    if inverser_y:
-        if hauteur is None:
-            raise ValueError(f"{fichier_entree} : hauteur du SVG introuvable, "
-                             "impossible d'inverser l'axe Y")
-        segments = [(x0, hauteur - y0, x1, hauteur - y1) for x0, y0, x1, y1 in segments]
+    if inverser_y and hauteur is None:
+        raise ValueError(f"{fichier_entree} : hauteur du SVG introuvable, "
+                         "impossible d'inverser l'axe Y")
+    lignes = lignes_gcode(segments, meme_point, hauteur, hauteur_deplacement,
+                          hauteur_ecriture, inverser_y)
+    with open(fichier_sortie, "w", encoding="utf-8") as f:
+        f.writelines(lignes)
+    print(f"gcode : {etiquette} → terminé")
+    return etiquette
 
+
+def lignes_gcode(segments, meme_point, hauteur, hauteur_deplacement, hauteur_ecriture,
+                 inverser_y=False):
+    """
+    Lignes du G-code d'une couleur.
+
+    `segments` : tuples (x0, y0, x1, y1) en mm dans l'ordre du tracé ;
+    `meme_point[k]` : True si le segment k part du point où finit le
+    précédent (l'outil reste baissé) ; `hauteur` : hauteur du dessin en mm,
+    nécessaire pour inverser l'axe Y.
+    """
+    if inverser_y:
+        segments = [(x0, hauteur - y0, x1, hauteur - y1) for x0, y0, x1, y1 in segments]
     n = _nombre_gcode
     lever = f"G0 Z{n(hauteur_deplacement)}\n"
     baisser = f"G0 Z{n(hauteur_ecriture)}\n"
@@ -285,28 +302,49 @@ def _generer_gcode_un_fichier(args):
         lignes.append(f"G1 X{n(x1)} Y{n(y1)}\n")
     lignes.append("G0 Z5\n")
     lignes.append("G0 X0 Y0\n")
-    with open(fichier_sortie, "w", encoding="utf-8") as f:
-        f.writelines(lignes)
-    print(f"gcode : {etiquette} → terminé")
-    return etiquette
+    return lignes
 
 
 def _traiter_couleur_etape6(args):
     """Worker étape 6 : traite intégralement une couleur (lecture, nettoyage,
-    optimisation k-d tree, linéarisation, écriture SVG + .sens/.meme/.meme2).
-    Reprend strictement la même logique que la version séquentielle."""
+    optimisation k-d tree, linéarisation, écriture SVG + .sens/.meme/.meme2)."""
     (couleur, fichiers_couleur, chemin_entree, chemin_sortie,
      facteur_echelle, taille_nettoyage, taille_approximation) = args
+    fichier_sortie = os.path.join(chemin_sortie, couleur + ".svg")
+    resultat = optimiser_traces([os.path.join(chemin_entree, f) for f in fichiers_couleur],
+                                facteur_echelle, taille_nettoyage, taille_approximation, couleur)
+    if resultat is None:
+        return couleur
+    with open(fichier_sortie.replace(".svg", ".sens"), 'w') as f:
+        json.dump(resultat["sens"], f)
+    with open(fichier_sortie.replace(".svg", ".meme"), 'w') as f:
+        json.dump(resultat["meme_point"], f)
+    print(f"[{couleur}] écriture de {fichier_sortie} ({len(resultat['segments'])} segments après linéarisation)")
+    with open(fichier_sortie.replace(".svg", ".meme2"), 'w') as f:
+        json.dump(resultat["meme_point_final"], f)
+    _ecrire_svg_segments(fichier_sortie, resultat["segments"], resultat["attributs_svg"])
+    return couleur
 
+
+def optimiser_traces(fichiers, facteur_echelle, taille_nettoyage, taille_approximation, couleur):
+    """
+    Prépare le tracé d'une couleur : lecture de ses SVG (dans l'ordre donné),
+    mise à l'échelle, nettoyage des segments trop courts, ordre des segments
+    par plus proche voisin (k-d tree) et linéarisation des courbes de Bézier.
+
+    Retourne None s'il ne reste aucun segment, sinon un dictionnaire :
+    `segments` (svgpathtools.Line en mm, dans l'ordre du tracé),
+    `meme_point_final` (True si un segment part du point où finit le
+    précédent), `attributs_svg` (largeur et hauteur en mm, celles du dernier
+    SVG lu), et `sens` / `meme_point` (par segment d'origine).
+    """
     print(f"--- couleur {couleur} : début ---")
     chemins_propres = []
-    fich_out = couleur + ".svg"
-    fichier_sortie = os.path.join(chemin_sortie, fich_out)
     attributs_svg = None
 
     # --- Lecture et nettoyage ---
-    for fich in fichiers_couleur:
-        fichier_entree = os.path.join(chemin_entree, fich)
+    for fichier_entree in fichiers:
+        fich = os.path.basename(fichier_entree)
         chemins, attributs, attributs_svg = svgpathtools.svg2paths2(fichier_entree)
         print(f"[{couleur}] {len(chemins[0])} chemins dans {fich}")
         attributs_svg["width"]  = str(float(attributs_svg["width"])  * facteur_echelle)
@@ -321,7 +359,7 @@ def _traiter_couleur_etape6(args):
     print(f"[{couleur}] {n} chemins après nettoyage")
     if n == 0:
         print(f"[{couleur}] aucun chemin, ignoré")
-        return couleur
+        return None
 
     # --- Initialisation du k-d tree ---
     disponible = np.ones(n, dtype=bool)
@@ -395,11 +433,6 @@ def _traiter_couleur_etape6(args):
     total_chemin_inutile += svgpathtools.Line(dernier, complex(0, 0)).length()
     print(f"[{couleur}] travail : {total_chemin_utile:.0f} / déplacement : {total_chemin_inutile:.0f}")
 
-    with open(fichier_sortie.replace(".svg", ".sens"), 'w') as f:
-        json.dump(sens, f)
-    with open(fichier_sortie.replace(".svg", ".meme"), 'w') as f:
-        json.dump(meme_point, f)
-
     # --- Mise à l'échelle et linéarisation des Bézier ---
     chemin_final = []
     meme_point_final = []
@@ -437,11 +470,8 @@ def _traiter_couleur_etape6(args):
                 else:
                     meme_point_final.append(True)
 
-    print(f"[{couleur}] écriture de {fichier_sortie} ({len(chemin_final)} segments après linéarisation)")
-    with open(fichier_sortie.replace(".svg", ".meme2"), 'w') as f:
-        json.dump(meme_point_final, f)
-    _ecrire_svg_segments(fichier_sortie, chemin_final, attributs_svg)
-    return couleur
+    return {"segments": chemin_final, "meme_point_final": meme_point_final,
+            "attributs_svg": attributs_svg, "sens": sens, "meme_point": meme_point}
 
 
 def _ecrire_svg_segments(fichier, segments, attributs_svg):
@@ -497,6 +527,13 @@ def retourne_taille_image(fichier):
     return largeur, hauteur
 
 
+def commande_cmjn(amplitude, rayon, lissage_moyen):
+    """Commande G'MIC de l'étape 1 CMJN : 4 canaux C, M, J, N en négatif,
+    normalisés localement."""
+    return (f"rgb2cmyk split c negate fx_normalize_local "
+            f"{amplitude},{rayon},{NORMALISATION_LISSAGE_VOISINAGE},{lissage_moyen},1,12")
+
+
 def cmyk_negatif_normalisation(fichier_entree, dossier_sortie_global, amplitude, rayon, lissage_moyen):
     """
     Étape 1 du pipeline : séparation CMJN, négatif et normalisation locale.
@@ -529,8 +566,7 @@ def cmyk_negatif_normalisation(fichier_entree, dossier_sortie_global, amplitude,
     dossier_sortie = "1-cmyk"
     dossier_sortie_complet = os.path.join(dossier_sortie_global, dossier_sortie)
     _preparer_dossier_sortie(dossier_sortie_complet)
-    commande = (f"rgb2cmyk split c negate fx_normalize_local "
-                f"{amplitude},{rayon},{NORMALISATION_LISSAGE_VOISINAGE},{lissage_moyen},1,12")
+    commande = commande_cmjn(amplitude, rayon, lissage_moyen)
     fichier_sortie = os.path.join(dossier_sortie_complet, "image.png")
     cmd = f"input {_gmic_chemin(fichier_entree)} {commande} output {_gmic_chemin(fichier_sortie)}"
     print("séparation des couleurs, négatif, normalisation")
@@ -598,6 +634,13 @@ def separer_couleurs(fichier_entree, dossier_sortie_global, nombre, lissage, pal
     """
     chemin_sortie = os.path.join(dossier_sortie_global, dossier_sortie)
     _preparer_dossier_sortie(chemin_sortie)
+    return separer_couleurs_dans(fichier_entree, chemin_sortie, nombre, lissage, palette, agrandissement)
+
+
+def separer_couleurs_dans(fichier_entree, chemin_sortie, nombre, lissage, palette=None, agrandissement=1):
+    """Séparation en couleurs (voir `separer_couleurs`) écrite directement
+    dans `chemin_sortie`, qui doit exister. Retourne le contenu de
+    `palette.json`."""
     imposee = [ImageColor.getrgb(c)[:3] for c in (palette or [])]
     if imposee:
         canaux = "^".join(",".join(str(c[i]) for c in imposee) for i in range(3))
@@ -668,11 +711,12 @@ def separer_couleurs(fichier_entree, dossier_sortie_global, nombre, lissage, pal
         print(f"{nom} : {100 * part:.1f} % de l'image")
     papier = float((index == n).sum()) / total
     print(f"papier : {100 * papier:.1f} % de l'image")
+    resume = {"automatique": not imposee, "couleurs": infos, "papier": round(papier, 4),
+              "agrandissement": round(agrandissement, 4),
+              "largeur_origine": largeur, "hauteur_origine": hauteur}
     with open(os.path.join(chemin_sortie, "palette.json"), "w", encoding="utf-8") as f:
-        json.dump({"automatique": not imposee, "couleurs": infos, "papier": round(papier, 4),
-                   "agrandissement": round(agrandissement, 4),
-                   "largeur_origine": largeur, "hauteur_origine": hauteur},
-                  f, indent=2, ensure_ascii=False)
+        json.dump(resume, f, indent=2, ensure_ascii=False)
+    return resume
 
 
 def normaliser_couleurs(dossier, amplitude, rayon, lissage_moyen, agrandissement=1,
@@ -729,25 +773,12 @@ def normaliser_couleurs(dossier, amplitude, rayon, lissage_moyen, agrandissement
                                 "relancer l'étape de séparation")
     _preparer_dossier_sortie(chemin_sortie)
 
-    agrandissement = max(1.0, float(agrandissement))
-    rayon_px = max(1, round(float(rayon) * agrandissement))
-    voisinage = NORMALISATION_LISSAGE_VOISINAGE * agrandissement
-    lissage_px = float(lissage_moyen) * agrandissement
-    if agrandissement > 1:
-        print(f"image agrandie ×{agrandissement:g} : rayon {rayon} → {rayon_px} px, "
-              f"lissage moyen {lissage_moyen:g} → {lissage_px:g} px")
+    distances = distances_normalisation(rayon, lissage_moyen, agrandissement)
     taches = []
     for fich in liste_fichiers:
-        etendue = max(100 - references[fich.split(".")[0]], 1e-3)
-        fichier_entree = os.path.join(chemin_entree, fich)
-        fichier_sortie = os.path.join(chemin_sortie, fich)
-        # [0] densité sur toute l'image (sombre = encre), normalisée ;
-        # [1] masque : 255 hors de la zone de la couleur (blanc de la carte).
-        cmd = (f"input {_gmic_chemin(luminosite)} "
-               f"f \"255*(1-min(1,max(0,(100-i/{ECHELLE_LUMINOSITE})/{etendue:.6g})))\" "
-               f"fx_normalize_local {amplitude},{rayon_px},{voisinage:g},{lissage_px:g},1,12 "
-               f"input {_gmic_chemin(fichier_entree)} ge. 255 *. 255 max "
-               f"output {_gmic_chemin(fichier_sortie)}")
+        cmd = commande_normalisation_couleur(
+            luminosite, os.path.join(chemin_entree, fich), os.path.join(chemin_sortie, fich),
+            references[fich.split(".")[0]], amplitude, distances)
         taches.append((cmd, f"normalisé : {fich}"))
 
     print(f"normalisation locale de {len(taches)} fichiers sur {_nb_workers(len(taches))} workers")
@@ -755,6 +786,44 @@ def normaliser_couleurs(dossier, amplitude, rayon, lissage_moyen, agrandissement
                              initializer=_init_gmic_worker) as pool:
         for _ in pool.map(_gmic_run_task, taches):
             pass
+
+
+def decalages_niveaux(nb_images):
+    """Décalages (%) des niveaux du découpage : 0, 20, 40, 60, 80 pour 5."""
+    return list(range(0, 100, math.ceil(100 / nb_images)))
+
+
+def commande_niveau(decalage):
+    """Commande G'MIC d'un niveau : éclaircit de `decalage` %, puis borne."""
+    return f"add {decalage}% cut 0,255"
+
+
+def distances_normalisation(rayon, lissage_moyen, agrandissement):
+    """Rayon, lissage du voisinage et lissage moyen (px) de la normalisation
+    d'une image agrandie : les réglages sont en pixels de l'image d'origine."""
+    agrandissement = max(1.0, float(agrandissement))
+    rayon_px = max(1, round(float(rayon) * agrandissement))
+    voisinage = NORMALISATION_LISSAGE_VOISINAGE * agrandissement
+    lissage_px = float(lissage_moyen) * agrandissement
+    if agrandissement > 1:
+        print(f"image agrandie ×{agrandissement:g} : rayon {rayon} → {rayon_px} px, "
+              f"lissage moyen {lissage_moyen:g} → {lissage_px:g} px")
+    return rayon_px, voisinage, lissage_px
+
+
+def commande_normalisation_couleur(luminosite, fichier_entree, fichier_sortie, reference,
+                                   amplitude, distances):
+    """Commande G'MIC complète (lecture et écriture comprises) de la
+    normalisation d'une carte de couleur : [0] densité de la couleur sur
+    toute l'image (sombre = encre), normalisée ; [1] masque, 255 hors de la
+    zone de la couleur (blanc de la carte)."""
+    rayon_px, voisinage, lissage_px = distances
+    etendue = max(100 - reference, 1e-3)
+    return (f"input {_gmic_chemin(luminosite)} "
+            f"f \"255*(1-min(1,max(0,(100-i/{ECHELLE_LUMINOSITE})/{etendue:.6g})))\" "
+            f"fx_normalize_local {amplitude},{rayon_px},{voisinage:g},{lissage_px:g},1,12 "
+            f"input {_gmic_chemin(fichier_entree)} ge. 255 *. 255 max "
+            f"output {_gmic_chemin(fichier_sortie)}")
 
 
 def decouper(dossier, nb_images):
@@ -785,12 +854,12 @@ def decouper(dossier, nb_images):
     chemin_sortie = os.path.join(dossier, dossier_sortie)
     _preparer_dossier_sortie(chemin_sortie)
     liste_fichiers = sorted(os.listdir(chemin_entree))
-    liste_decalage = list(range(0, 100, math.ceil(100 / nb_images)))
+    liste_decalage = decalages_niveaux(nb_images)
 
     taches = []
     for fich in liste_fichiers:
         for decalage in liste_decalage:
-            commande = f"add {decalage}% cut 0,255"
+            commande = commande_niveau(decalage)
             fichier_entree = os.path.join(chemin_entree, fich)
             fich_out = (fich.replace("000000", "cyan")
                            .replace("000001", "magenta")
@@ -862,6 +931,23 @@ def graver(dossier, rayon, densite=50, coherence=18, seuil=40, aire_min=5,
             pass
 
 
+def amplitude_deformation(niveau):
+    """Amplitude de la déformation d'un niveau du découpage : les niveaux
+    clairs sont plus déformés (0 jusqu'à 33 %, 1 jusqu'à 66 %, 2 au-delà)."""
+    if niveau > 66:
+        return 2
+    if niveau > 33:
+        return 1
+    return 0
+
+
+def commande_deformation(graine, amplitude, luminosite=-7.8, contraste=100, gamma=-9.4):
+    """Commande G'MIC de l'étape 4 CMJN : déformation aléatoire (graine
+    donnée) puis tramage noir et blanc."""
+    return (f"srand {graine} deform {amplitude} "
+            f"fx_ditheredbw {luminosite},{contraste},{gamma},0,0,0")
+
+
 def deformer(dossier, graine=0):
     """
     Étape 4 du pipeline : déformation légère et tramage (dithering noir et blanc).
@@ -894,14 +980,9 @@ def deformer(dossier, graine=0):
     taches = []
     for fich in liste_fichiers:
         numero = int(fich.split("_")[-1].split(".")[0])
-        amplitude = 0
-        if numero > 33:
-            amplitude = 1
-        if numero > 66:
-            amplitude = 2
         nom_calque = os.path.splitext(fich)[0].removeprefix("image_")  # cyan_34
-        commande = (f"srand {graine_calque(graine, nom_calque)} "
-                    f"deform {amplitude} fx_ditheredbw -7.8,100,-9.4,0,0,0")
+        commande = commande_deformation(graine_calque(graine, nom_calque),
+                                        amplitude_deformation(numero))
         fichier_entree = os.path.join(chemin_entree, fich)
         fichier_sortie = os.path.join(chemin_sortie, fich)
         cmd = f"input {_gmic_chemin(fichier_entree)} {commande} output {_gmic_chemin(fichier_sortie)}"
@@ -1211,40 +1292,52 @@ def previsualiser_gcode(dossier, dpi=150, marge_mm=10,
     chemin_sortie = os.path.join(dossier, dossier_sortie)
     _preparer_dossier_sortie(chemin_sortie)
 
-    # Couleurs CMJN au format RGB pour le rendu
-    couleurs_rgb = {
-        "cyan":    (0, 174, 239),
-        "magenta": (236, 0, 140),
-        "yellow":  (255, 242, 0),
-        "black":   (0, 0, 0),
-    }
-
-    couleurs = []
+    entrees = []
     for fich in sorted(os.listdir(chemin_entree)):
         if not fich.endswith(".gcode"):
             continue
         couleur = fich.replace(".gcode", "")
-        if couleur not in couleurs_rgb:
-            rgb = rgb_de_nom(fich)  # mode couleurs : la couleur est dans le nom
-            if rgb is None:
-                print(f"  ⚠️  couleur inconnue ignorée : {fich}")
-                continue
-            couleurs_rgb[couleur] = rgb
-        couleurs.append(couleur)
+        rgb = COULEURS_CMJN.get(couleur) or rgb_de_nom(fich)  # mode couleurs : dans le nom
+        if rgb is None:
+            print(f"  ⚠️  couleur inconnue ignorée : {fich}")
+            continue
+        entrees.append((couleur, os.path.join(chemin_entree, fich), rgb))
+    rendre_gcode(entrees, chemin_sortie, dpi, marge_mm, epaisseur_trait_mm, fond, afficher_deplacements)
+
+
+# Couleurs des encres CMJN, au format RGB, pour le rendu
+COULEURS_CMJN = {
+    "cyan":    (0, 174, 239),
+    "magenta": (236, 0, 140),
+    "yellow":  (255, 242, 0),
+    "black":   (0, 0, 0),
+}
+
+
+def rendre_gcode(entrees, chemin_sortie, dpi=150, marge_mm=10, epaisseur_trait_mm=0.5,
+                 fond="white", afficher_deplacements=False):
+    """
+    Rendu de G-code (voir `previsualiser_gcode`) : `entrees` est la liste des
+    (nom de la couleur, fichier G-code, couleur RGB). Écrit `<nom>.png` pour
+    chaque couleur qui a des traits et `compose.png` dans `chemin_sortie`, et
+    retourne la liste des noms rendus (vide s'il n'y a aucun trait).
+    """
+    couleurs = [nom for nom, _, _ in entrees]
+    couleurs_rgb = {nom: rgb for nom, _, rgb in entrees}
     if not couleurs:
         print("⚠️  aucun fichier G-code trouvé")
-        return
+        return []
 
     with ProcessPoolExecutor(max_workers=_nb_workers(len(couleurs))) as pool:
         # --- Première passe : lecture des G-code et bbox globale ---
         print(f"analyse de {len(couleurs)} fichiers G-code sur {_nb_workers(len(couleurs))} workers")
-        chemins = [os.path.join(chemin_entree, c + ".gcode") for c in couleurs]
+        chemins = [chemin for _, chemin, _ in entrees]
         donnees_par_couleur = dict(zip(couleurs, pool.map(_analyser_gcode_etape8, chemins)))
 
         bboxes = [bbox for (_, _, bbox) in donnees_par_couleur.values() if bbox is not None]
         if not bboxes:
             print("⚠️  aucun trait trouvé dans les G-code")
-            return
+            return []
         xmin = min(b[0] for b in bboxes)
         ymin = min(b[1] for b in bboxes)
         xmax = max(b[2] for b in bboxes)
@@ -1286,6 +1379,7 @@ def previsualiser_gcode(dossier, dpi=150, marge_mm=10,
     print(f"  écrit : {chemin_compose}")
 
     print("✅ prévisualisation terminée")
+    return list(donnees_par_couleur)
 
 
 def _parser_gcode(chemin_fichier):

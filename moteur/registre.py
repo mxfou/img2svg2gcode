@@ -1,0 +1,284 @@
+"""Types de nœuds : leurs entrées, leurs sorties, leurs réglages et leur exécution.
+
+Un type de nœud est une instance de `TypeNoeud` enregistrée par
+`enregistrer()`. Les modules de `moteur.noeuds` enregistrent les leurs à
+l'import ; `types()` les charge à la première demande.
+
+Ce qui circule entre deux nœuds est une liste de *calques* : un fichier et
+ses métadonnées, sous la forme d'un dictionnaire
+`{"fichier": "cyan_34.png", "nom": "cyan_34", "meta": {...}}`. Les
+métadonnées connues :
+
+- `encre` : `{"nom": "cyan", "hex": "#00aeef"}`, l'encre ou le stylo qui
+  tracera ce calque (le G-code fait un fichier par encre) ;
+- `niveau` : décalage (%) du découpage en niveaux du mode CMJN ;
+- `reference` : luminosité de référence d'une couleur (séparation en couleurs) ;
+- `largeur_source_px`, `hauteur_source_px` : taille de l'image de départ ;
+- `agrandissement` : agrandissement appliqué à l'image avant la séparation.
+"""
+
+import math
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+# Types des données qui circulent sur les flèches
+TYPES_DONNEES = {
+    "images": "images",
+    "luminosite": "luminosité (PNG 16 bits)",
+    "traces": "tracés (SVG)",
+    "gcode": "G-code",
+}
+MOTIF_NOM_CALQUE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+MOTIF_HEX = re.compile(r"^#[0-9a-f]{6}$")
+MOTIF_ID_IMAGE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
+# Caractères refusés dans un texte passé à G'MIC : guillemets, substitutions
+# ($, {…}), échappements et retours à la ligne.
+MOTIF_TEXTE_INTERDIT = re.compile(r'["$\\{}\x00-\x1f]')
+COULEURS_MAX = 12
+
+
+@dataclass(frozen=True)
+class Port:
+    """Entrée ou sortie d'un nœud."""
+    nom: str
+    type: str
+    libelle: str
+    multiple: bool = True     # entrée : plusieurs flèches, leurs calques se suivent
+    optionnel: bool = False   # entrée : le nœud s'exécute sans flèche branchée
+
+    def en_json(self):
+        return {"nom": self.nom, "type": self.type, "libelle": self.libelle,
+                "multiple": self.multiple, "optionnel": self.optionnel}
+
+
+@dataclass(frozen=True)
+class Reglage:
+    """
+    Réglage d'un nœud. Types :
+
+    - `reel`, `entier` : nombre borné par `min` / `max` ;
+    - `booleen` ;
+    - `choix` : index (0, 1…) dans la liste de libellés `choix` ;
+    - `option` : une des valeurs de `choix`, liste de couples (valeur, libellé) ;
+    - `couleur` : liste [r, g, b] (ou [r, g, b, a] si `alpha`), de 0 à 255 ;
+    - `point` : liste [x, y] (en % de l'image pour les filtres G'MIC) ;
+    - `texte` : sans guillemets, `$`, accolades ni retour à la ligne ;
+    - `palette` : liste de couleurs "#rrggbb" (vide : automatique) ;
+    - `image` : identifiant d'une image de la bibliothèque.
+    """
+    cle: str
+    libelle: str
+    type: str
+    defaut: object
+    min: float | None = None
+    max: float | None = None
+    pas: float | None = None
+    choix: tuple = ()
+    aide: str = ""
+    alpha: bool = False
+
+    def en_json(self):
+        donnees = {"cle": self.cle, "libelle": self.libelle, "type": self.type, "defaut": self.defaut}
+        for nom in ("min", "max", "pas", "aide"):
+            if getattr(self, nom) not in (None, ""):
+                donnees[nom] = getattr(self, nom)
+        if self.choix:
+            donnees["choix"] = [list(c) if isinstance(c, tuple) else c for c in self.choix]
+        if self.alpha:
+            donnees["alpha"] = True
+        return donnees
+
+    def _erreur(self, message):
+        return ValueError(f"{self.libelle} : {message}")
+
+    def _nombre(self, valeur, entier):
+        if isinstance(valeur, bool) or not isinstance(valeur, (int, float)) or not math.isfinite(valeur):
+            raise self._erreur("nombre attendu")
+        if entier:
+            if float(valeur) != int(valeur):
+                raise self._erreur("nombre entier attendu")
+            valeur = int(valeur)
+        else:
+            valeur = float(valeur)
+        if self.min is not None and valeur < self.min:
+            raise self._erreur(f"au moins {self.min:g}")
+        if self.max is not None and valeur > self.max:
+            raise self._erreur(f"au plus {self.max:g}")
+        return valeur
+
+    def valider(self, valeur):
+        """Valeur contrôlée et normalisée, ou `ValueError` au libellé clair."""
+        if self.type in ("reel", "entier"):
+            return self._nombre(valeur, self.type == "entier")
+        if self.type == "booleen":
+            if not isinstance(valeur, bool):
+                raise self._erreur("vrai ou faux attendu")
+            return valeur
+        if self.type == "choix":
+            if isinstance(valeur, bool) or not isinstance(valeur, int) or not 0 <= valeur < len(self.choix):
+                raise self._erreur("choix inconnu")
+            return valeur
+        if self.type == "option":
+            if valeur not in [v for v, _ in self.choix]:
+                raise self._erreur("choix inconnu")
+            return valeur
+        if self.type == "couleur":
+            n = 4 if self.alpha else 3
+            if (not isinstance(valeur, list) or len(valeur) != n
+                    or any(isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 255 for v in valeur)):
+                raise self._erreur(f"{n} entiers de 0 à 255 attendus")
+            return list(valeur)
+        if self.type == "point":
+            if (not isinstance(valeur, list) or len(valeur) != 2
+                    or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+                           for v in valeur)):
+                raise self._erreur("deux nombres attendus")
+            return [float(v) for v in valeur]
+        if self.type == "texte":
+            if not isinstance(valeur, str) or len(valeur) > 500 or MOTIF_TEXTE_INTERDIT.search(valeur):
+                raise self._erreur("texte sans guillemets, $, accolades, barre oblique inverse "
+                                   "ni retour à la ligne (500 caractères au plus)")
+            return valeur
+        if self.type == "palette":
+            if not isinstance(valeur, list) or len(valeur) > COULEURS_MAX:
+                raise self._erreur(f"liste de {COULEURS_MAX} couleurs au plus attendue")
+            valeur = [v.lower() if isinstance(v, str) else v for v in valeur]
+            if not all(isinstance(v, str) and MOTIF_HEX.match(v) for v in valeur):
+                raise self._erreur("couleurs au format #rrggbb attendues")
+            return valeur
+        if self.type == "image":
+            if not isinstance(valeur, str) or (valeur and not MOTIF_ID_IMAGE.match(valeur)):
+                raise self._erreur("identifiant d'image de la bibliothèque attendu")
+            return valeur
+        raise self._erreur(f"type de réglage inconnu : {self.type}")
+
+
+class TypeNoeud:
+    """Type de nœud. Les sous-classes définissent les attributs et `executer`."""
+    id = ""
+    titre = ""
+    categorie = ""
+    description = ""
+    entrees = ()
+    sorties = ()
+    reglages = ()
+    # À monter à chaque changement qui modifie les résultats : les résultats
+    # déjà calculés par ce type deviennent périmés (voir moteur/versions.json).
+    version = 1
+    payant = False
+    # Fonctions d'img_process dont dépendent les résultats : leur code entre
+    # dans la vérification des versions (tests/test_moteur.py).
+    fonctions = ()
+
+    def reglage(self, cle):
+        return next((r for r in self.reglages if r.cle == cle), None)
+
+    def reglages_par_defaut(self):
+        return {r.cle: r.defaut for r in self.reglages}
+
+    def valider_reglages(self, reglages, strict=True):
+        """Réglages complétés par les valeurs par défaut. Une clé inconnue est
+        refusée (`strict`) ou ignorée ; retourne (réglages, avertissements)."""
+        reglages = dict(reglages or {})
+        avertissements = []
+        inconnues = sorted(set(reglages) - {r.cle for r in self.reglages})
+        if inconnues:
+            if strict:
+                raise ValueError(f"{self.titre} : réglages inconnus : {', '.join(inconnues)}")
+            avertissements.append(f"réglages ignorés (plus utilisés par ce nœud) : {', '.join(inconnues)}")
+        valides = {}
+        for r in self.reglages:
+            valides[r.cle] = r.valider(reglages[r.cle]) if r.cle in reglages else r.defaut
+        return valides, avertissements
+
+    def empreinte_extra(self, reglages, env):
+        """Ce qui détermine le résultat en plus du type, de sa version, des
+        réglages et des entrées : versions des bibliothèques, commande exacte…"""
+        return {}
+
+    def executer(self, ctx):
+        raise NotImplementedError
+
+    def en_json(self):
+        return {"id": self.id, "titre": self.titre, "categorie": self.categorie,
+                "description": self.description, "payant": self.payant,
+                "entrees": [p.en_json() for p in self.entrees],
+                "sorties": [p.en_json() for p in self.sorties],
+                "reglages": [r.en_json() for r in self.reglages]}
+
+
+def nom_sur(nom):
+    """Nom de calque utilisable comme nom de fichier : lettres, chiffres, _ et -."""
+    nom = re.sub(r"[^A-Za-z0-9_-]+", "_", str(nom)).strip("_")[:80]
+    return nom or "calque"
+
+
+class Contexte:
+    """Ce qu'un nœud reçoit pour s'exécuter : ses réglages, les calques de
+    ses entrées (avec leur chemin), son dossier de sortie, et de quoi
+    déclarer ses calques produits."""
+
+    def __init__(self, noeud, type_noeud, reglages, entrees, dossier, env=None, journal=print):
+        self.noeud = noeud
+        self.type = type_noeud
+        self.reglages = reglages
+        self.entrees = entrees
+        self.dossier = Path(dossier)
+        self.env = env
+        self._journal = journal
+        self.sorties = {p.nom: [] for p in type_noeud.sorties}
+        self.infos = {}
+        self.avertissements = []
+
+    def journal(self, message):
+        self._journal(message)
+
+    def avertir(self, message):
+        self.avertissements.append(message)
+        self._journal(f"⚠️  {message}")
+
+    def chemin(self, fichier):
+        return str(self.dossier / fichier)
+
+    def ajouter(self, port, fichier, nom, meta=None):
+        """Déclare un calque produit sur la sortie `port` ; le fichier doit
+        déjà être dans le dossier du nœud."""
+        if port not in self.sorties:
+            raise ValueError(f"sortie inconnue : {port}")
+        if not (self.dossier / fichier).is_file():
+            raise FileNotFoundError(f"{self.type.titre} : fichier non produit : {fichier}")
+        if not MOTIF_NOM_CALQUE.match(nom):
+            raise ValueError(f"nom de calque invalide : {nom!r}")
+        if any(c["nom"] == nom for c in self.sorties[port]):
+            raise ValueError(f"nom de calque en double : {nom}")
+        calque = {"fichier": fichier, "nom": nom, "meta": dict(meta or {})}
+        self.sorties[port].append(calque)
+        return calque
+
+
+_REGISTRE = {}
+_charge = False
+
+
+def enregistrer(type_noeud):
+    if type_noeud.id in _REGISTRE:
+        raise ValueError(f"type de nœud déjà enregistré : {type_noeud.id}")
+    _REGISTRE[type_noeud.id] = type_noeud
+    return type_noeud
+
+
+def types():
+    """Tous les types de nœuds, chargés à la première demande."""
+    global _charge
+    if not _charge:
+        _charge = True
+        import moteur.noeuds  # noqa: F401  (enregistre les types)
+    return _REGISTRE
+
+
+def type_noeud(ident):
+    try:
+        return types()[ident]
+    except KeyError:
+        raise ValueError(f"type de nœud inconnu : {ident}") from None

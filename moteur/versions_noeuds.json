@@ -1,0 +1,42 @@
+{
+ "autotrace": {
+  "version": 1,
+  "code": "2c19e1fbdf51c57e"
+ },
+ "cmjn": {
+  "version": 1,
+  "code": "8b0f84f306ee1d47"
+ },
+ "deformation": {
+  "version": 1,
+  "code": "58c69a19aa2e2a5c"
+ },
+ "gcode": {
+  "version": 1,
+  "code": "bcce38e7b7090a1e"
+ },
+ "gmic:*": {
+  "version": 1,
+  "code": "57ee4d93d791bc37"
+ },
+ "image": {
+  "version": 1,
+  "code": "fd2c0be00cf85e2d"
+ },
+ "niveaux": {
+  "version": 1,
+  "code": "a3cd1cd43a13299c"
+ },
+ "normalisation_couleurs": {
+  "version": 1,
+  "code": "8f8b81793e72e420"
+ },
+ "rendu": {
+  "version": 1,
+  "code": "aa0a1d2282427792"
+ },
+ "separation_couleurs": {
+  "version": 1,
+  "code": "b3874b41ce5d18ee"
+ }
+}

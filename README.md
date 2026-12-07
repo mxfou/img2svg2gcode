@@ -378,7 +378,7 @@ Pour les étapes G'MIC, un `initializer=` crée **une seule instance G'MIC + rec
 
 ### Reproductibilité
 
-Le pipeline n'est **pas** bit-déterministe d'un run à l'autre : la commande G'MIC `deform` (étape 4) utilise un RNG sans seed explicite, et chaque worker démarre avec un seed différent. Les sorties restent fonctionnellement équivalentes (~1 % d'écart dans le nombre de segments par couleur) et le rendu visuel est inchangé. Si un déterminisme bit-à-bit est requis, prefixer la commande de l'étape 4 par `srand <seed_dérivé_du_nom_de_fichier>`.
+Les deux pipelines sont **déterministes** : deux exécutions avec les mêmes réglages donnent des fichiers identiques, octet pour octet. La seule étape aléatoire, la déformation G'MIC `deform` du mode CMJN (étape 4), part d'une graine (`srand`) dérivée du nom de chaque calque (`cyan_34`…) : chaque calque garde sa propre déformation, mais elle est la même d'une exécution à l'autre. Les empreintes de référence de `tests/reference/` vérifient que ces fichiers ne changent pas.
 
 ### Format des fichiers de sortie
 

@@ -17,7 +17,7 @@ import gmic, os, math
 from PIL import Image, ImageChops, ImageColor, ImageDraw
 from autotrace import Bitmap
 
-import svgpathtools, json, re, shutil
+import svgpathtools, json, re, shutil, hashlib
 
 
 # ---------------------------------------------------------------------------
@@ -96,6 +96,15 @@ NORMALISATION_LISSAGE_VOISINAGE = 27.12
 # Luminosité L (0 à 100) de l'image séparée, enregistrée en PNG 16 bits.
 FICHIER_LUMINOSITE = "luminosite.png"
 ECHELLE_LUMINOSITE = 655.35
+
+
+def graine_calque(graine, nom):
+    """Graine du générateur aléatoire de G'MIC (`srand`) pour un calque :
+    dérivée de la graine choisie et du nom du calque (`cyan_34`), pour que
+    les résultats soient reproductibles tout en gardant une déformation
+    différente d'un calque à l'autre."""
+    empreinte = hashlib.sha256(f"{graine}:{nom}".encode()).digest()
+    return int.from_bytes(empreinte[:4], "big") & 0x7FFFFFFF
 
 
 def nom_couleur(numero, rgb):
@@ -853,7 +862,7 @@ def graver(dossier, rayon, densite=50, coherence=18, seuil=40, aire_min=5,
             pass
 
 
-def deformer(dossier):
+def deformer(dossier, graine=0):
     """
     Étape 4 du pipeline : déformation légère et tramage (dithering noir et blanc).
 
@@ -870,6 +879,10 @@ def deformer(dossier):
     ----------
     dossier : str
         Dossier racine du projet (contenant déjà `3-engrave`).
+    graine : int
+        Graine de la déformation, qui est aléatoire : chaque fichier reçoit
+        sa propre graine dérivée de celle-ci et de son nom (`graine_calque`),
+        si bien que deux exécutions donnent exactement le même résultat.
     """
     dossier_entree = "3-engrave"
     dossier_sortie = "4-deform"
@@ -886,7 +899,9 @@ def deformer(dossier):
             amplitude = 1
         if numero > 66:
             amplitude = 2
-        commande = f"deform {amplitude} fx_ditheredbw -7.8,100,-9.4,0,0,0"
+        nom_calque = os.path.splitext(fich)[0].removeprefix("image_")  # cyan_34
+        commande = (f"srand {graine_calque(graine, nom_calque)} "
+                    f"deform {amplitude} fx_ditheredbw -7.8,100,-9.4,0,0,0")
         fichier_entree = os.path.join(chemin_entree, fich)
         fichier_sortie = os.path.join(chemin_sortie, fich)
         cmd = f"input {_gmic_chemin(fichier_entree)} {commande} output {_gmic_chemin(fichier_sortie)}"

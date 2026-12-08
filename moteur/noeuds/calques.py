@@ -1,9 +1,13 @@
-"""Nœuds qui réorganisent les calques sans les modifier."""
+"""Nœuds qui réorganisent les calques : en choisir, en fusionner."""
 
 import os
 import shutil
 
-from moteur.registre import Port, Reglage, TypeNoeud, enregistrer, lire_rangs
+import numpy as np
+from PIL import Image
+
+from moteur.execution import versions
+from moteur.registre import Port, Reglage, TypeNoeud, enregistrer, lire_groupes, lire_rangs
 
 
 def _lier(source, destination):
@@ -42,4 +46,98 @@ class ChoisirCalques(TypeNoeud):
             raise ValueError(f"{self.titre} : aucun calque à garder parmi les {len(calques)} reçus")
 
 
+def fusionner_images(chemins, mode):
+    """Images réunies pixel par pixel : (image PIL, nombre d'images
+    redimensionnées). En niveaux de gris si toutes le sont, sinon en RGB ;
+    la transparence est posée sur du blanc (le papier) ; toutes prennent la
+    taille de la première. `mode` : min (le plus foncé), max (le plus clair),
+    moyenne ou produit (comme des encres superposées)."""
+    images = []
+    for chemin in chemins:
+        with Image.open(chemin) as image:
+            image.load()
+            if image.mode in ("RGBA", "LA", "PA") or (image.mode == "P" and "transparency" in image.info):
+                image = image.convert("RGBA")
+                image = Image.alpha_composite(Image.new("RGBA", image.size, (255, 255, 255, 255)), image)
+            images.append(image)
+    couleur = any(image.mode not in ("L", "1") for image in images)
+    taille = images[0].size
+    tableaux, redimensionnees = [], 0
+    for image in images:
+        image = image.convert("RGB" if couleur else "L")
+        if image.size != taille:
+            image = image.resize(taille, Image.Resampling.LANCZOS)
+            redimensionnees += 1
+        tableaux.append(np.asarray(image, dtype=np.float64))
+    pile = np.stack(tableaux)
+    if mode == "min":
+        fusion = pile.min(axis=0)
+    elif mode == "max":
+        fusion = pile.max(axis=0)
+    elif mode == "moyenne":
+        fusion = pile.mean(axis=0)
+    else:  # produit
+        fusion = np.prod(pile / 255.0, axis=0) * 255.0
+    octets = np.clip(np.rint(fusion), 0, 255).astype(np.uint8)
+    return Image.fromarray(octets, "RGB" if couleur else "L"), redimensionnees
+
+
+class FusionnerCalques(TypeNoeud):
+    id = "fusionner_calques"
+    titre = "Fusionner des calques"
+    categorie = "Calques"
+    description = ("Réunit des calques en un seul, pixel par pixel : par exemple 10 couleurs séparées "
+                   "regroupées en 4 stylos. Chaque groupe de rangs (« 1, 3, 7 ; 2, 4-5 ») donne un calque, "
+                   "à l'encre du premier calque du groupe ; sans groupe, tous les calques reçus sont réunis. "
+                   "Les calques d'aucun groupe passent tels quels.")
+    entrees = (Port("images", "images", "calques"),)
+    sorties = (Port("images", "images", "calques"),)
+    reglages = (
+        Reglage("groupes", "groupes de calques", "groupes", "",
+                aide="rangs séparés par « ; » : « 1, 3, 7 ; 2, 4-5 » ; vide : tous en un seul"),
+        Reglage("mode", "fusion des pixels", "option", "min", choix=(
+            ("min", "le plus foncé (cartes de densité : encre sur papier)"), ("max", "le plus clair"),
+            ("moyenne", "moyenne"), ("produit", "produit (encres superposées)"))),
+    )
+    fonctions = (fusionner_images,)
+
+    def empreinte_extra(self, reglages, env):
+        return versions("numpy", "pillow")
+
+    def executer(self, ctx):
+        calques = ctx.entrees["images"]
+        groupes = lire_groupes(ctx.reglages["groupes"]) or [list(range(1, len(calques) + 1))]
+        absents = sorted({r for g in groupes for r in g if r > len(calques)})
+        if absents:
+            ctx.avertir(f"{len(calques)} calques reçus : pas de rang {', '.join(map(str, absents))}")
+        groupes = [[r for r in g if r <= len(calques)] for g in groupes]
+        groupe_de = {r: k for k, g in enumerate(groupes) for r in g}
+        faits = set()
+        # un calque fusionné prend la place du premier de ses calques dans la liste
+        for rang, calque in enumerate(calques, 1):
+            k = groupe_de.get(rang)
+            if k is not None and k in faits:
+                continue
+            membres = [calques[r - 1] for r in groupes[k]] if k is not None else [calque]
+            if k is not None:
+                faits.add(k)
+            premier = membres[0]
+            if len(membres) == 1:
+                fichier = premier["nom"] + os.path.splitext(premier["chemin"])[1]
+                _lier(premier["chemin"], ctx.chemin(fichier))
+                ctx.ajouter("images", fichier, premier["nom"], premier["meta"])
+                continue
+            image, redimensionnees = fusionner_images([c["chemin"] for c in membres], ctx.reglages["mode"])
+            if redimensionnees:
+                ctx.avertir(f"{premier['nom']} : {redimensionnees} images mises à la taille de la première")
+            image.save(ctx.chemin(f"{premier['nom']}.png"))
+            meta = dict(premier["meta"])
+            references = [c["meta"]["reference"] for c in membres if isinstance(c["meta"].get("reference"), (int, float))]
+            if references:  # normalisation par couleur : la plus foncée du groupe
+                meta["reference"] = min(references)
+            ctx.ajouter("images", f"{premier['nom']}.png", premier["nom"], meta)
+            ctx.journal(f"   {premier['nom']} : {len(membres)} calques fusionnés ({', '.join(c['nom'] for c in membres)})")
+
+
 enregistrer(ChoisirCalques())
+enregistrer(FusionnerCalques())

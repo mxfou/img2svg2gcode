@@ -3,6 +3,7 @@
 import copy
 import io
 import json
+import os
 
 import numpy as np
 import pytest
@@ -314,3 +315,52 @@ def test_choisir_des_calques(donnees):
         execution.executer(t, dossier, donnees.env, cible="choix")
     with pytest.raises(ValueError, match="rangs attendus"):
         toile.valider({**t, "noeuds": {**t["noeuds"], "choix": {**t["noeuds"]["choix"], "reglages": {"rangs": "0"}}}})
+
+
+def test_fusion_des_images(tmp_path):
+    from moteur.noeuds.calques import fusionner_images
+    a = np.array([[0, 100], [200, 255]], dtype=np.uint8)
+    b = np.array([[50, 50], [255, 0]], dtype=np.uint8)
+    Image.fromarray(a).save(tmp_path / "a.png")
+    Image.fromarray(b).save(tmp_path / "b.png")
+    chemins = [tmp_path / "a.png", tmp_path / "b.png"]
+    attendu = {"min": [[0, 50], [200, 0]], "max": [[50, 100], [255, 255]],
+               "moyenne": [[25, 75], [228, 128]], "produit": [[0, 20], [200, 0]]}
+    for mode, valeurs in attendu.items():
+        image, redimensionnees = fusionner_images(chemins, mode)
+        assert image.mode == "L" and redimensionnees == 0
+        assert np.asarray(image).tolist() == valeurs, mode
+    # une image en couleur (et d'une autre taille) : tout passe en RGB, à la taille de la première
+    Image.new("RGB", (4, 4), (255, 0, 0)).save(tmp_path / "c.png")
+    image, redimensionnees = fusionner_images(chemins + [tmp_path / "c.png"], "min")
+    assert image.mode == "RGB" and image.size == (2, 2) and redimensionnees == 1
+
+
+def test_fusionner_des_couleurs_en_un_stylo(donnees):
+    """Deux couleurs fusionnées avant la normalisation : un seul calque, à
+    l'encre du premier du groupe, et un seul fichier G-code."""
+    t, ident = _toile_couleurs(donnees)
+    t["noeuds"]["fusion"] = {"type": "fusionner_calques", "position": [0, 300], "reglages": {"groupes": "2, 1"},
+                             "entrees": {"images": [{"noeud": "separation", "port": "couleurs"}]}}
+    t["noeuds"]["normalisation"]["entrees"]["couleurs"] = [{"noeud": "fusion", "port": "images"}]
+    t = toile.valider(t)[0]
+    dossier = donnees.dossier_toile(ident)
+    execution.executer(t, dossier, donnees.env)
+    etats = execution.etats(t, dossier, donnees.env)
+    separees = etats["separation"]["resultat"]
+    (fusion,) = etats["fusion"]["resultat"]["sorties"]["images"]
+    assert fusion["nom"] == "couleur2_2828b4" and fusion["meta"]["encre"]["hex"] == "#2828b4"
+    references = [c["meta"]["reference"] for c in separees["sorties"]["couleurs"]]
+    assert fusion["meta"]["reference"] == min(references)
+    cartes = [np.asarray(Image.open(os.path.join(separees["dossier"], c["fichier"])))
+              for c in separees["sorties"]["couleurs"]]
+    obtenue = np.asarray(Image.open(os.path.join(etats["fusion"]["resultat"]["dossier"], fusion["fichier"])))
+    assert (obtenue == np.minimum(*cartes)).all()
+    assert [c["nom"] for c in etats["gcode"]["resultat"]["sorties"]["gcode"]] == ["couleur2_2828b4"]
+
+    # un seul groupe et un rang absent : l'autre calque passe tel quel, à sa place
+    t["noeuds"]["fusion"]["reglages"]["groupes"] = "2, 5"
+    execution.executer(t, dossier, donnees.env, cible="fusion")
+    resultat = execution.etats(t, dossier, donnees.env)["fusion"]["resultat"]
+    assert [c["nom"] for c in resultat["sorties"]["images"]] == ["couleur1_c81e1e", "couleur2_2828b4"]
+    assert "pas de rang 5" in resultat["avertissements"][0]

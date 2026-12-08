@@ -427,3 +427,5 @@ input[type="color"] { width: 2.4rem; height: 2rem; padding: 0.1rem; border-radiu
 .pipette-palette { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.4rem 1rem; align-items: center; }
 .pipette-couleur { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.5rem 0.2rem 0.25rem; min-height: 40px; border-radius: 999px; }
 .pipette-actions { margin: 0.4rem 1rem 0.9rem; justify-content: flex-end; }
+.case-calque .nom-calque { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.case-calque select { width: auto; padding: 0.3rem 0.4rem; }

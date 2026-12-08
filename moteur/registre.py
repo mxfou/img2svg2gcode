@@ -44,6 +44,11 @@ MOTIF_RANGS = re.compile(r"^\s*\d+(\s*-\s*\d+)?(\s*,\s*\d+(\s*-\s*\d+)?)*\s*$")
 RANG_MAX = 999
 
 
+def lire_groupes(texte):
+    """Groupes de rangs d'un texte comme « 1, 3, 7 ; 2, 4-5 » (vide : aucun groupe)."""
+    return [lire_rangs(morceau) for morceau in texte.split(";")] if texte.strip() else []
+
+
 def lire_rangs(texte):
     """Rangs (à partir de 1) d'un texte comme « 2, 4-6 », dans l'ordre donné
     et sans doublon ; un intervalle décroissant (« 6-4 ») est parcouru à rebours."""
@@ -101,6 +106,7 @@ class Reglage:
     - `palette` : liste de couleurs "#rrggbb" (vide : automatique) ;
     - `image` : identifiant d'une image de la bibliothèque ;
     - `rangs` : rangs de calques, « 1 », « 2, 4-6 »… (voir `lire_rangs`) ;
+    - `groupes` : groupes de rangs séparés par « ; », « 1, 3 ; 2, 4-5 » (vide : aucun) ;
     - `identifiant` : modèle Venice, format, résolution… (vide : celui par défaut) ;
     - `consigne` : texte libre envoyé à Venice (jamais à G'MIC), sur plusieurs lignes.
     """
@@ -201,6 +207,21 @@ class Reglage:
                     or re.search(r"[\x00-\x08\x0b-\x1f]", valeur)):
                 raise self._erreur(f"texte de {CONSIGNE_MAX} caractères au plus attendu")
             return valeur
+        if self.type == "groupes":
+            if not isinstance(valeur, str) or len(valeur) > 500:
+                raise self._erreur("groupes de rangs attendus : « 1, 3, 7 ; 2, 4-5 »")
+            if not valeur.strip():
+                return ""
+            morceaux = valeur.split(";")
+            if (not all(MOTIF_RANGS.match(m) for m in morceaux)
+                    or not all(1 <= int(n) <= RANG_MAX for n in re.findall(r"\d+", valeur))):
+                raise self._erreur(f"groupes de rangs attendus, de 1 à {RANG_MAX} : « 1, 3, 7 ; 2, 4-5 »")
+            vus = set()
+            for groupe in lire_groupes(valeur):
+                if vus & set(groupe):
+                    raise self._erreur(f"le rang {min(vus & set(groupe))} est dans deux groupes")
+                vus |= set(groupe)
+            return " ; ".join(", ".join(r.strip().replace(" ", "") for r in m.split(",")) for m in morceaux)
         if self.type == "rangs":
             if (not isinstance(valeur, str) or len(valeur) > 200 or not MOTIF_RANGS.match(valeur)
                     or not all(1 <= int(n) <= RANG_MAX for n in re.findall(r"\d+", valeur))):

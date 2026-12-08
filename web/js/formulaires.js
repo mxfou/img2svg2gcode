@@ -126,6 +126,66 @@ function champRangs(valeur, changer, calques) {
   return el("div", { class: "champ-rangs" }, champ, el("div", { class: "cases-calques" }, liste));
 }
 
+// Groupes de calques (« 1, 3, 7 ; 2, 4-5 ») : un texte, et pour chaque calque
+// reçu (quand les nœuds d'avant sont calculés) la liste de son groupe
+function champGroupes(valeur, changer, calques) {
+  const champ = el("input", { type: "text", value: valeur, maxlength: 500, spellcheck: "false",
+                              "aria-label": "groupes de calques" });
+  const lire = (texte) => (texte.trim() ? texte.split(";").map(lireRangs) : []);
+  const valide = (texte) => {
+    if (!texte.trim()) return true;
+    if (!texte.split(";").every((m) => MOTIF_RANGS.test(m))) return false;
+    const rangs = lire(texte).flat();
+    return rangs.every((r) => r >= 1 && r <= 999) && new Set(rangs).size === rangs.length;
+  };
+  const listes = [];
+  const montrer = () => {  // listes d'après le texte
+    const groupes = valide(champ.value) ? lire(champ.value) : [];
+    listes.forEach((liste, i) => {
+      const k = groupes.findIndex((g) => g.includes(i + 1));
+      liste.value = String(k + 1);
+    });
+  };
+  champ.addEventListener("change", () => {
+    if (!valide(champ.value)) {
+      champ.setCustomValidity("groupes de rangs de 1 à 999, chaque rang une fois : « 1, 3, 7 ; 2, 4-5 »");
+      champ.reportValidity();
+      return;
+    }
+    champ.setCustomValidity("");
+    changer(champ.value.trim());
+    montrer();
+  });
+  if (!calques) {
+    return el("div", { class: "champ-rangs" }, champ,
+      el("small", { class: "discret" }, "Calcule les nœuds d'avant pour former les groupes dans la liste de leurs calques."));
+  }
+  // listes → texte : un groupe par numéro choisi, ses calques dans l'ordre (le
+  // premier donne son encre au calque fusionné)
+  const ecrire = () => {
+    const parGroupe = new Map();
+    listes.forEach((liste, i) => {
+      const g = Number(liste.value);
+      if (g) parGroupe.set(g, [...(parGroupe.get(g) || []), i + 1]);
+    });
+    champ.value = [...parGroupe.keys()].sort((a, b) => a - b).map((g) => parGroupe.get(g).join(", ")).join(" ; ");
+    champ.setCustomValidity("");
+    changer(champ.value);
+  };
+  const nombreGroupes = Math.min(calques.length, 12);
+  const lignes = calques.map((calque, i) => {
+    const liste = el("select", { "aria-label": `groupe du calque ${i + 1}`, onchange: ecrire },
+      el("option", { value: "0" }, "—"),
+      Array.from({ length: nombreGroupes }, (_, g) => el("option", { value: String(g + 1) }, `groupe ${g + 1}`)));
+    listes.push(liste);
+    return el("div", { class: "case-calque" }, el("span", { class: "rang" }, `${i + 1}`),
+      calque.meta?.encre?.hex ? pastille(calque.meta.encre.hex) : null, el("span", { class: "nom-calque" }, calque.nom), liste);
+  });
+  montrer();
+  return el("div", { class: "champ-rangs" }, champ, el("div", { class: "cases-calques" }, lignes),
+    el("small", { class: "discret" }, "« — » : le calque passe tel quel."));
+}
+
 function champTexte(r, valeur, changer) {
   const champ = el("input", { type: "text", value: valeur, maxlength: 500, spellcheck: "false" });
   champ.addEventListener("change", () => {
@@ -218,6 +278,9 @@ export function controleReglage(r, valeur, changer, options = {}) {
       break;
     case "rangs":
       controle = champRangs(valeur, changer, options.calquesEntree);
+      break;
+    case "groupes":
+      controle = champGroupes(valeur, changer, options.calquesEntree);
       break;
     case "consigne": {
       controle = el("textarea", { rows: 4, maxlength: 4000, spellcheck: "true" });

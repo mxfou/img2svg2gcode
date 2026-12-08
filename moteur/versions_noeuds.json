@@ -15,6 +15,10 @@
   "version": 1,
   "code": "58c69a19aa2e2a5c"
  },
+ "fusionner_calques": {
+  "version": 1,
+  "code": "d605ee8332206ce8"
+ },
  "gcode": {
   "version": 1,
   "code": "bcce38e7b7090a1e"

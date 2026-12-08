@@ -16,6 +16,14 @@ nœud occupe déjà tous les cœurs). Chaque nœud tourne dans son propre
 processus (`cli.py noeud`), dans son groupe de processus : on peut l'annuler
 proprement, et un plantage ne fait pas tomber le serveur.
 
+Les nœuds payants (Venice) font exception : ils tournent dans le serveur
+(les processus de calcul ne voient jamais la clé d'API), seulement après
+confirmation de leur coût par la page (réponse 409 avec `a_confirmer`), et
+un calcul fait uniquement d'appels Venice passe par une seconde file
+(« réseau ») : il n'attend pas la fin d'une longue gravure. Annuler pendant
+un appel payant laisse l'appel se terminer : l'image est payée et gardée
+dans la bibliothèque.
+
 Sécurité : le serveur n'accepte que les connexions du tailnet (et de la
 machine elle-même s'il écoute en local), et toute requête qui modifie
 quelque chose doit porter l'en-tête `X-Atelier: 1`, qu'une page d'un autre
@@ -54,6 +62,8 @@ from moteur import execution, registre
 from moteur import toile as mt
 from moteur.donnees import ConflitRevision, Donnees
 from moteur.resultats import Resultats
+from moteur.venice import Venice
+from moteur.venice.catalogue import PRIX_DETOURER, TAILLES_PIXEL
 
 RACINE = Path(__file__).resolve().parent
 DOSSIER_WEB = RACINE / "web"
@@ -156,8 +166,11 @@ class Calculs:
 
     def __init__(self, donnees):
         self.donnees = donnees
-        self.file = None          # asyncio.Queue, créée dans la boucle du serveur
-        self.attente = []         # toiles en attente, dans l'ordre (pour la position)
+        # Une file par genre de calcul : « local » (G'MIC, tracé…, un à la
+        # fois) et « reseau » (uniquement des appels Venice). Les asyncio.Queue
+        # sont créées dans la boucle du serveur.
+        self.files = {}
+        self.attente = {"local": [], "reseau": []}  # toiles en attente, dans l'ordre (pour la position)
         self.processus = {}       # toile -> processus du nœud en cours
         self.annulations = set()  # toiles dont l'annulation a été demandée
 
@@ -188,19 +201,23 @@ class Calculs:
         return bool(etat and etat["etat"] in ETATS_ACTIFS)
 
     def position(self, ident):
-        """Rang dans la file d'attente (1 = la prochaine), ou None."""
-        return self.attente.index(ident) + 1 if ident in self.attente else None
+        """Rang dans sa file d'attente (1 = la prochaine), ou None."""
+        for attente in self.attente.values():
+            if ident in attente:
+                return attente.index(ident) + 1
+        return None
 
-    def demander(self, ident, cible=None, forcer=False):
+    def demander(self, ident, cible=None, forcer=False, confirmations=None, file="local"):
         if self.actif(ident):
             raise HTTPException(409, "un calcul est déjà prévu ou en cours pour cette toile")
         (self.dossier(ident) / "journal.txt").unlink(missing_ok=True)
         self.ecrire(ident, {"etat": "en_attente", "cible": cible, "forcer": bool(forcer),
+                            "confirmations": confirmations or {}, "file": file,
                             "demande": _maintenant(), "debut": None, "fin": None,
                             "plan": [], "faits": [], "en_cours": None, "erreur": None})
         self.annulations.discard(ident)
-        self.attente.append(ident)
-        self.file.put_nowait(ident)
+        self.attente[file].append(ident)
+        self.files[file].put_nowait(ident)
 
     def annuler(self, ident):
         etat = self.lire(ident)
@@ -208,19 +225,21 @@ class Calculs:
             raise HTTPException(409, "aucun calcul à annuler")
         self.annulations.add(ident)
         processus = self.processus.get(ident)
-        if processus is None and ident in self.attente:  # pas encore commencé
-            self.attente.remove(ident)
+        attente = next((a for a in self.attente.values() if ident in a), None)
+        if processus is None and attente is not None:  # pas encore commencé
+            attente.remove(ident)
             etat.update(etat="annule", fin=_maintenant())
             self.ecrire(ident, etat)
         elif processus is not None:
             _tuer(processus)
+        # appel payant en cours (dans le serveur) : il se termine, puis le calcul s'arrête
 
-    async def executeur(self):
-        """Tâche de fond : exécute les calculs de la file un par un."""
+    async def executeur(self, file):
+        """Tâche de fond : exécute un par un les calculs de la file `file`."""
         while True:
-            ident = await self.file.get()
-            if ident in self.attente:
-                self.attente.remove(ident)
+            ident = await self.files[file].get()
+            if ident in self.attente[file]:
+                self.attente[file].remove(ident)
             try:
                 await self._executer(ident)
             except Exception as erreur:  # le serveur doit survivre à tout
@@ -232,7 +251,7 @@ class Calculs:
             finally:
                 self.processus.pop(ident, None)
                 self.annulations.discard(ident)
-                self.file.task_done()
+                self.files[file].task_done()
 
     async def _executer(self, ident):
         etat = self.lire(ident)
@@ -240,19 +259,22 @@ class Calculs:
         if not etat or etat["etat"] != "en_attente" or ident in self.annulations:
             return
         dossier = self.dossier(ident)
+        env = self.donnees.env
         toile = self.donnees.lire(ident)  # cliché : la toile peut changer pendant le calcul
+        confirmations = etat.get("confirmations") or {}
         etat.update(etat="en_cours", debut=_maintenant())
         try:
-            plan = await run_in_threadpool(execution.planifier, toile, dossier, self.donnees.env,
-                                           etat["cible"], etat["forcer"])
+            plan = await run_in_threadpool(execution.planifier, toile, dossier, env,
+                                           etat["cible"], etat["forcer"], confirmations)
+            if plan["a_confirmer"]:
+                raise ValueError("réglages d'un nœud payant changés depuis la confirmation : "
+                                 "relance le calcul pour confirmer de nouveau")
         except ValueError as e:
             etat.update(etat="echec", fin=_maintenant(), erreur=str(e))
             self.ecrire(ident, etat)
             return
         await run_in_threadpool(Resultats(dossier).nettoyer, set(toile["noeuds"]))
         fichier_plan = dossier / "plan.json"
-        fichier_plan.write_text(json.dumps({"toile": toile, "empreintes": plan["empreintes"]},
-                                           ensure_ascii=False), encoding="utf-8")
         etat.update(plan=plan["noeuds"], ignores=plan["ignores"])
         self.ecrire(ident, etat)
 
@@ -261,24 +283,50 @@ class Calculs:
         environnement["PYTHONUNBUFFERED"] = "1"
         resultat = "termine"
         with open(dossier / "journal.txt", "ab") as journal:
-            for ident_noeud, raison in plan["ignores"]:
-                journal.write(f"⚠️  nœud {ident_noeud} ignoré : {raison}\n".encode())
-            if not plan["noeuds"]:
-                journal.write("tout est à jour\n".encode())
-            for k, noeud in enumerate(plan["noeuds"], 1):
-                type_noeud = registre.type_noeud(toile["noeuds"][noeud]["type"])
-                journal.write(f"[{k}/{len(plan['noeuds'])}] {type_noeud.titre} ({noeud})\n".encode())
+            def noter(texte):
+                journal.write(f"{texte}\n".encode())
                 journal.flush()
+
+            for ident_noeud, raison in plan["ignores"]:
+                noter(f"⚠️  nœud {ident_noeud} ignoré : {raison}")
+            if not plan["noeuds"]:
+                noter("tout est à jour")
+            for k, noeud in enumerate(plan["noeuds"], 1):
+                if ident in self.annulations:  # annulé entre deux nœuds
+                    resultat = "annule"
+                    break
+                type_noeud = registre.type_noeud(toile["noeuds"][noeud]["type"])
+                noter(f"[{k}/{len(plan['noeuds'])}] {type_noeud.titre} ({noeud})")
                 etat["en_cours"] = noeud
                 self.ecrire(ident, etat)
-                processus = await asyncio.create_subprocess_exec(
-                    sys.executable, str(RACINE / "cli.py"), "noeud", ident, noeud,
-                    "--plan", str(fichier_plan), "--donnees", str(self.donnees.racine),
-                    stdout=journal, stderr=asyncio.subprocess.STDOUT, cwd=str(RACINE),
-                    env=environnement, start_new_session=True)  # groupe à part : annulation propre
-                self.processus[ident] = processus
-                code = await processus.wait()
-                self.processus.pop(ident, None)
+                try:  # empreintes recalculées : celles d'après un nœud payant sont maintenant connues
+                    empreintes, lectures, a_faire = await run_in_threadpool(
+                        execution.preparer_noeud, toile, dossier, env, noeud, etat["cible"], etat["forcer"])
+                except ValueError as e:
+                    resultat, etat["erreur"] = "echec", str(e)
+                    break
+                if not a_faire:
+                    noter("   déjà à jour")
+                    code = 0
+                elif type_noeud.payant:
+                    code, message = await run_in_threadpool(
+                        _executer_payant, toile, dossier, env, noeud, empreintes, lectures,
+                        confirmations.get(noeud), noter)
+                else:
+                    fichier_plan.write_text(json.dumps({"toile": toile, "empreintes": empreintes,
+                                                        "lectures": lectures}, ensure_ascii=False),
+                                            encoding="utf-8")
+                    processus = await asyncio.create_subprocess_exec(
+                        sys.executable, str(RACINE / "cli.py"), "noeud", ident, noeud,
+                        "--plan", str(fichier_plan), "--donnees", str(self.donnees.racine),
+                        stdout=journal, stderr=asyncio.subprocess.STDOUT, cwd=str(RACINE),
+                        env=environnement, start_new_session=True)  # groupe à part : annulation propre
+                    self.processus[ident] = processus
+                    if ident in self.annulations:  # annulé pendant le lancement
+                        _tuer(processus)
+                    code = await processus.wait()
+                    self.processus.pop(ident, None)
+                    message = None
                 if ident in self.annulations:
                     resultat = "annule"
                 elif code == -signal.SIGTERM:
@@ -286,7 +334,7 @@ class Calculs:
                     resultat = "interrompu"
                 elif code != 0:
                     resultat = "echec"
-                    etat["erreur"] = f"le nœud {noeud} ({type_noeud.titre}) a échoué"
+                    etat["erreur"] = f"le nœud {noeud} ({type_noeud.titre}) a échoué" + (f" : {message}" if message else "")
                 if resultat != "termine":
                     break
                 etat["faits"].append(noeud)
@@ -302,6 +350,23 @@ class Calculs:
             if etat and etat["etat"] in ETATS_ACTIFS:
                 etat.update(etat="interrompu", fin=_maintenant())
                 self.ecrire(ident, etat)
+
+
+def _executer_payant(toile, dossier, env, noeud, empreintes, lectures, confirmation, noter):
+    """Nœud payant, exécuté dans le serveur (fil du pool) : (code, message d'erreur)."""
+    try:
+        sortie = execution.executer_noeud(toile, dossier, env, noeud, empreintes, noter, lectures, confirmation)
+    except ValueError as e:
+        noter(f"⚠️  {e}")
+        return 1, str(e)
+    except Exception as e:  # noqa: BLE001 — le serveur survit, l'erreur est dans le journal
+        noter(f"⚠️  erreur inattendue : {type(e).__name__}")
+        print(f"⚠️  nœud payant {noeud} : {e!r}", file=sys.stderr)
+        return 1, None
+    for message in sortie["avertissements"]:
+        noter(f"⚠️  {message}")
+    noter(f"   terminé en {sortie['duree']:g} s")
+    return 0, None
 
 
 def _tuer(processus, delai=5):
@@ -574,16 +639,92 @@ async def route_toile_supprimer(request):
     return Response(status_code=204)
 
 
+def _confirmations(valeur):
+    """{nœud: {"reglages": empreinte, "plafond": dollars}} envoyé par la page."""
+    if valeur is None:
+        return {}
+    if not isinstance(valeur, dict) or len(valeur) > 50:
+        raise HTTPException(400, "confirmations invalides")
+    propres = {}
+    for noeud, confirmation in valeur.items():
+        plafond = confirmation.get("plafond") if isinstance(confirmation, dict) else None
+        if (not mt.MOTIF_ID.match(str(noeud)) or not isinstance(confirmation.get("reglages"), str)
+                or len(confirmation["reglages"]) > 64 or isinstance(plafond, bool)
+                or not isinstance(plafond, (int, float)) or not 0 <= plafond <= 1000):
+            raise HTTPException(400, "confirmations invalides")
+        propres[noeud] = {"reglages": confirmation["reglages"], "plafond": float(plafond)}
+    return propres
+
+
+def _a_confirmer(donnees, toile, dossier, noeuds):
+    """Ce que la page affiche pour faire confirmer des appels payants."""
+    venice = donnees.env.venice
+    details = []
+    for noeud in noeuds:
+        type_noeud = registre.type_noeud(toile["noeuds"][noeud]["type"])
+        detail = {"noeud": noeud, "titre": toile["noeuds"][noeud].get("titre") or type_noeud.titre,
+                  "reglages": execution.empreinte_reglages(toile["noeuds"][noeud])}
+        try:
+            detail["cout"], detail["detail"] = execution.estimer(toile, dossier, donnees.env, noeud)
+        except ValueError as e:
+            detail["erreur"] = str(e)
+        details.append(detail)
+    return {"noeuds": details, "depense_jour": venice.depenses.du_jour() if venice else None,
+            "plafond_jour": venice.depenses.plafond_jour if venice else None,
+            "diem": venice.quota() if venice and venice.disponible() else None}
+
+
 async def route_executer(request):
-    """{"noeud": id ou null (tous), "forcer": bool}."""
+    """{"noeud": id ou null (tous), "forcer": bool, "confirmations": {...}}.
+    Des appels payants sans confirmation valable : 409 avec `a_confirmer`
+    (nœuds, coût estimé de chacun, dépense du jour)."""
     donnees, calculs = request.app.state.donnees, request.app.state.calculs
     ident = _ident(request)
     corps = await _corps_json(request)
-    noeud = corps.get("noeud")
-    if noeud is not None and noeud not in donnees.lire(ident)["noeuds"]:
+    noeud, forcer = corps.get("noeud"), bool(corps.get("forcer"))
+    toile = await run_in_threadpool(donnees.lire, ident)
+    if noeud is not None and noeud not in toile["noeuds"]:
         raise HTTPException(400, "nœud inconnu")
-    calculs.demander(ident, noeud, bool(corps.get("forcer")))
+    confirmations = _confirmations(corps.get("confirmations"))
+    if calculs.actif(ident):
+        raise HTTPException(409, "un calcul est déjà prévu ou en cours pour cette toile")
+    dossier = calculs.dossier(ident)
+    try:
+        plan = await run_in_threadpool(execution.planifier, toile, dossier, donnees.env, noeud, forcer, confirmations)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    if plan["a_confirmer"]:
+        details = await run_in_threadpool(_a_confirmer, donnees, toile, dossier, plan["a_confirmer"])
+        return JSONResponse({"erreur": "appels payants à confirmer", "a_confirmer": details}, status_code=409)
+    payants = [n for n in plan["noeuds"] if registre.type_noeud(toile["noeuds"][n]["type"]).payant]
+    file = "reseau" if plan["noeuds"] and len(payants) == len(plan["noeuds"]) else "local"
+    calculs.demander(ident, noeud, forcer, {n: confirmations[n] for n in payants}, file)
     return JSONResponse({"execution": calculs.lire(ident), "position": calculs.position(ident)}, status_code=202)
+
+
+async def route_venice(request):
+    """Accès à Venice : clé configurée, quota et dépense du jour, modèles
+    (avec leurs formats et leurs tarifs) pour les formulaires des nœuds."""
+    venice = request.app.state.donnees.env.venice
+
+    def lire():
+        if venice is None or not venice.disponible():
+            return {"disponible": False, "erreur": "Clé d'API Venice absente du serveur : dépose-la dans "
+                                                   "~/.config/img2svg2gcode/venice.env."}
+        etat = {"disponible": True, "diem": venice.quota(), "reserve_diem": venice.reserve_diem,
+                "depense_jour": round(venice.depenses.du_jour(), 4), "plafond_jour": venice.depenses.plafond_jour}
+        cat = venice.catalogue
+        try:
+            etat.update(generation=[m.en_json() for m in cat.modeles("image")],
+                        edition=[m.en_json() for m in cat.modeles("inpaint")],
+                        generation_defaut=cat.id_defaut("image"), edition_defaut=cat.id_defaut("inpaint"),
+                        styles=cat.styles(), tailles_pixel=list(TAILLES_PIXEL),
+                        prix_agrandir={str(k): v for k, v in cat.prix_agrandir().items()},
+                        prix_detourer=PRIX_DETOURER)
+        except Exception:  # noqa: BLE001 — Venice injoignable et catalogue jamais chargé
+            etat["erreur"] = "Catalogue Venice indisponible, réessaie dans un instant."
+        return etat
+    return JSONResponse(await run_in_threadpool(lire), headers={"Cache-Control": "no-store"})
 
 
 async def route_annuler(request):
@@ -769,22 +910,25 @@ async def erreur_http(request, exc):
 # ---------------------------------------------------------------------------
 # Application
 # ---------------------------------------------------------------------------
-def creer_app(dossier_donnees=None, local=False, hotes=None):
+def creer_app(dossier_donnees=None, local=False, hotes=None, venice=None):
     """Construit l'application (utilisée aussi par les tests). `local`
     autorise les connexions de la machine elle-même ; `hotes`, s'il est
-    donné, est la liste des noms d'hôte acceptés (en-tête Host)."""
+    donné, est la liste des noms d'hôte acceptés (en-tête Host) ; `venice`
+    remplace l'accès à Venice (tests)."""
     donnees = Donnees(dossier_donnees)
+    donnees.env.venice = venice if venice is not None else Venice(donnees.racine)
     calculs = Calculs(donnees)
 
     @contextlib.asynccontextmanager
     async def cycle_de_vie(app):
-        calculs.file = asyncio.Queue()
+        calculs.files = {file: asyncio.Queue() for file in calculs.attente}
         calculs.marquer_interrompus()
-        tache = asyncio.create_task(calculs.executeur())
+        taches = [asyncio.create_task(calculs.executeur(file)) for file in calculs.files]
         app.state.donnees = donnees
         app.state.calculs = calculs
         yield
-        tache.cancel()
+        for tache in taches:
+            tache.cancel()
         for processus in list(calculs.processus.values()):
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(processus.pid, signal.SIGKILL)
@@ -804,6 +948,7 @@ def creer_app(dossier_donnees=None, local=False, hotes=None):
         Route(f"/api/toiles/{t}", route_toile, methods=["GET"]),
         Route(f"/api/toiles/{t}", route_toile_enregistrer, methods=["PUT"]),
         Route(f"/api/toiles/{t}", route_toile_supprimer, methods=["DELETE"]),
+        Route("/api/venice", route_venice),
         Route(f"/api/toiles/{t}/executer", route_executer, methods=["POST"]),
         Route(f"/api/toiles/{t}/annuler", route_annuler, methods=["POST"]),
         Route(f"/api/toiles/{t}/evenements", route_evenements),

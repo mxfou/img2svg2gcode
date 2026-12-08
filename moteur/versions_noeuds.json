@@ -46,5 +46,21 @@
  "separation_couleurs": {
   "version": 3,
   "code": "4acd4a68b1c4cade"
+ },
+ "venice_agrandir": {
+  "version": 1,
+  "code": "3cac0440b39f9390"
+ },
+ "venice_detourer": {
+  "version": 1,
+  "code": "d341542f18d35072"
+ },
+ "venice_generer": {
+  "version": 1,
+  "code": "921d629154cf6093"
+ },
+ "venice_modifier": {
+  "version": 1,
+  "code": "77747b8162509577"
  }
 }

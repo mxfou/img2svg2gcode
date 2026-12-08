@@ -212,6 +212,21 @@ export function controleReglage(r, valeur, changer, options = {}) {
     case "rangs":
       controle = champRangs(valeur, changer, options.calquesEntree);
       break;
+    case "consigne": {
+      controle = el("textarea", { rows: 4, maxlength: 4000, spellcheck: "true" });
+      controle.value = valeur;
+      controle.addEventListener("change", () => changer(controle.value));
+      break;
+    }
+    case "identifiant": {
+      controle = el("input", { type: "text", value: valeur, maxlength: 100, spellcheck: "false" });
+      controle.addEventListener("change", () => {
+        const ok = /^[A-Za-z0-9._:/+-]*$/.test(controle.value);
+        controle.setCustomValidity(ok ? "" : "lettres, chiffres et . _ : / + - seulement");
+        if (ok) changer(controle.value); else controle.reportValidity();
+      });
+      break;
+    }
     default:
       controle = el("span", { class: "discret" }, `réglage non pris en charge (${r.type})`);
   }

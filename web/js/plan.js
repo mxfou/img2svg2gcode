@@ -22,6 +22,7 @@ const TAILLE_NOEUD = { l: 210, h: 170 };  // pour cadrer la vue
 
 const LIBELLES_ETAT = {
   a_jour: "à jour", perime: "périmé : réglages ou entrées changés depuis le calcul",
+  garde: "entrées modifiées : le résultat payant reste utilisé",
   jamais: "jamais calculé", incomplet: "ne peut pas s'exécuter",
   calcul: "calcul en cours", prevu: "prévu dans le calcul en cours", echoue: "a échoué",
 };
@@ -200,7 +201,7 @@ export class Plan {
     element.append(...[
       el("div", { class: "noeud-entete", title: type.description },
         el("span", { class: "noeud-titre" }, noeud.titre || type.titre),
-        el("span", { class: "noeud-indicateur", title: LIBELLES_ETAT[etat] })),
+        el("span", { class: "noeud-indicateur", title: LIBELLES_ETAT[this.etats[id]?.garde && etat === "perime" ? "garde" : etat] })),
       el("div", { class: "noeud-ports" },
         el("div", { class: "ports-entree" }, type.entrees.map((p) => port("entree", p))),
         el("div", { class: "ports-sortie" }, sortiesDuNoeud(type, noeud).map((p) => port("sortie", p)))),

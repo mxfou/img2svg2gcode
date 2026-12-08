@@ -1150,7 +1150,7 @@ def commande_noeud(args):
         plan = json.load(f)
     try:
         sortie = execution.executer_noeud(plan["toile"], donnees.dossier_toile(args.toile), donnees.env,
-                                          args.noeud, plan["empreintes"])
+                                          args.noeud, plan["empreintes"], lectures=plan.get("lectures"))
     except ValueError as e:
         print(f"⚠️  {e}", file=sys.stderr)
         sys.exit(1)

@@ -407,3 +407,10 @@ input[type="color"] { width: 2.4rem; height: 2rem; padding: 0.1rem; border-radiu
 .cases-calques { display: flex; flex-direction: column; gap: 0.15rem; max-height: 16rem; overflow-y: auto; }
 .case-calque { display: flex; align-items: center; gap: 0.4rem; min-height: 36px; font-size: 0.9rem; cursor: pointer; }
 .case-calque .rang { min-width: 1.4rem; text-align: right; color: var(--discret); font-variant-numeric: tabular-nums; }
+
+/* nœuds Venice */
+.reglages.venice textarea { width: 100%; resize: vertical; font: inherit; }
+.cout-venice { font-weight: 600; margin: 0.4rem 0 0; }
+.compte-venice { margin: 0 0 0.4rem; }
+.confirmation-paiement ul { padding-left: 1.2rem; margin: 0.4rem 0; }
+.confirmation-paiement li { margin: 0.3rem 0; }

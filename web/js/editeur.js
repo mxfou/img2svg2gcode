@@ -11,6 +11,7 @@ import { typeNoeud, sortiesDuNoeud, reglagesDesSorties } from "./catalogue.js";
 import { Plan, cleLien } from "./plan.js";
 import { choisirType } from "./fenetres.js";
 import { contenuInspecteur, resultatsNoeud, badgeEtatNoeud } from "./inspecteur.js";
+import { confirmerPaiement } from "./venice.js";
 
 const HISTORIQUE_MAX = 100;
 const CLE_PRESSE_PAPIERS = "img2svg2gcode.presse_papiers";
@@ -385,14 +386,22 @@ export class Editeur {
   }
 
   // --- exécution --------------------------------------------------------------------
-  async executer(noeud = null, forcer = false) {
+  // Des appels payants sans confirmation : le serveur répond 409 avec leur
+  // coût ; on le fait confirmer, puis on redemande avec les confirmations.
+  async executer(noeud = null, forcer = false, confirmations = undefined) {
     if (!(await this.enregistrer())) return;
     try {
-      const reponse = await api(`/api/toiles/${this.id}/executer`, { methode: "POST", corps: { noeud, forcer } });
+      const reponse = await api(`/api/toiles/${this.id}/executer`, { methode: "POST",
+                                                                     corps: { noeud, forcer, confirmations } });
       this.execution = reponse.execution;
       this.position = reponse.position;
       this.rendreEtats();
     } catch (e) {
+      if (e.statut === 409 && e.donnees?.a_confirmer && confirmations === undefined) {
+        const confirmees = await confirmerPaiement(e.donnees.a_confirmer);
+        if (confirmees) await this.executer(noeud, forcer, confirmees);
+        return;
+      }
       notifier(e.message, true);
     }
   }
@@ -510,6 +519,13 @@ export class Editeur {
       notifier(retirees > 1 ? `${retirees} flèches retirées : leurs sorties n'existent plus`
                             : "1 flèche retirée : sa sortie n'existe plus");
     }
+  }
+
+  // Plusieurs réglages à la fois (nœud Venice : changer de modèle remet ses formats par défaut)
+  changerReglages(id, valeurs) {
+    this.modifier((toile) => {
+      toile.noeuds[id].reglages = { ...toile.noeuds[id].reglages, ...valeurs };
+    }, { fusion: `${id}.${Object.keys(valeurs).join(",")}`, redessiner: false });
   }
 
   // Retire les flèches qui partent d'une sortie disparue du nœud `id`

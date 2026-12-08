@@ -36,6 +36,9 @@ MOTIF_ID_IMAGE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
 # ($, {…}), échappements et retours à la ligne.
 MOTIF_TEXTE_INTERDIT = re.compile(r'["$\\{}\x00-\x1f]')
 COULEURS_MAX = 12
+# Identifiant d'un modèle Venice, d'un format (« 16:9 », « 1024x1024 »)…
+MOTIF_IDENTIFIANT = re.compile(r"^[A-Za-z0-9._:/+-]{0,100}$")
+CONSIGNE_MAX = 4000
 # Rangs de calques : « 1 », « 2, 4-6 »… (rangs de 1 à RANG_MAX)
 MOTIF_RANGS = re.compile(r"^\s*\d+(\s*-\s*\d+)?(\s*,\s*\d+(\s*-\s*\d+)?)*\s*$")
 RANG_MAX = 999
@@ -97,7 +100,9 @@ class Reglage:
     - `commande` : commande G'MIC libre (4000 caractères au plus) ;
     - `palette` : liste de couleurs "#rrggbb" (vide : automatique) ;
     - `image` : identifiant d'une image de la bibliothèque ;
-    - `rangs` : rangs de calques, « 1 », « 2, 4-6 »… (voir `lire_rangs`).
+    - `rangs` : rangs de calques, « 1 », « 2, 4-6 »… (voir `lire_rangs`) ;
+    - `identifiant` : modèle Venice, format, résolution… (vide : celui par défaut) ;
+    - `consigne` : texte libre envoyé à Venice (jamais à G'MIC), sur plusieurs lignes.
     """
     cle: str
     libelle: str
@@ -187,6 +192,15 @@ class Reglage:
             if not isinstance(valeur, str) or (valeur and not MOTIF_ID_IMAGE.match(valeur)):
                 raise self._erreur("identifiant d'image de la bibliothèque attendu")
             return valeur
+        if self.type == "identifiant":
+            if not isinstance(valeur, str) or not MOTIF_IDENTIFIANT.match(valeur):
+                raise self._erreur("identifiant attendu (lettres, chiffres, . _ : / + -)")
+            return valeur
+        if self.type == "consigne":
+            if (not isinstance(valeur, str) or len(valeur) > CONSIGNE_MAX
+                    or re.search(r"[\x00-\x08\x0b-\x1f]", valeur)):
+                raise self._erreur(f"texte de {CONSIGNE_MAX} caractères au plus attendu")
+            return valeur
         if self.type == "rangs":
             if (not isinstance(valeur, str) or len(valeur) > 200 or not MOTIF_RANGS.match(valeur)
                     or not all(1 <= int(n) <= RANG_MAX for n in re.findall(r"\d+", valeur))):
@@ -207,6 +221,8 @@ class TypeNoeud:
     # À monter à chaque changement qui modifie les résultats : les résultats
     # déjà calculés par ce type deviennent périmés (voir moteur/versions.json).
     version = 1
+    # Appel payant (Venice) : exécuté dans le serveur, après confirmation du
+    # coût, jamais relancé de lui-même (voir moteur.execution)
     payant = False
     # Fonctions d'img_process dont dépendent les résultats : leur code entre
     # dans la vérification des versions (tests/test_moteur.py).
@@ -284,6 +300,7 @@ class Contexte:
         self.sorties = {p.nom: [] for p in type_noeud.sorties_du_noeud(reglages)}
         self.infos = {}
         self.avertissements = []
+        self.confirmation = None  # nœud payant : {"reglages": empreinte, "plafond": dollars}
 
     def journal(self, message):
         self._journal(message)

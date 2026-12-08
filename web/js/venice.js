@@ -1,0 +1,183 @@
+// Nœuds Venice (appels payants) : réglages proposés d'après le catalogue des
+// modèles du serveur (/api/venice : formats, résolutions, qualités et tarifs
+// de chaque modèle), et confirmation du coût avant de lancer un calcul.
+
+import { el, dialogue } from "./outils.js";
+import { api } from "./api.js";
+import { controleReglage } from "./formulaires.js";
+
+let etatVenice = null;
+let dateEtat = 0;
+
+// État de Venice (clé, quota, dépense du jour, modèles), gardé une minute
+export async function chargerVenice(rafraichir = false) {
+  if (!etatVenice || rafraichir || Date.now() - dateEtat > 60_000) {
+    etatVenice = await api("/api/venice");
+    dateEtat = Date.now();
+  }
+  return etatVenice;
+}
+
+export const dollars = (x) => (x === 0 ? "0 $" : `${x.toFixed(x < 0.1 ? 3 : 2).replace(".", ",")} $`);
+
+// Prix d'une image rendue, comme Modele.prix côté serveur
+function prix(m, { resolution = "", qualite = "", images = 1 } = {}) {
+  const res = resolution || m.resolution_defaut;
+  const q = qualite || m.qualite_defaut;
+  let base = m.prix_base || 0;
+  if (res && q && m.prix_qualites?.[res]?.[q] !== undefined) base = m.prix_qualites[res][q];
+  else if (res && m.prix_resolutions?.[res] !== undefined) base = m.prix_resolutions[res];
+  return base + Math.max(0, images - m.images_incluses) * m.prix_image_supp;
+}
+
+function liste(libelle, valeur, options, changer, aide = "") {
+  const select = el("select", { onchange: (e) => changer(e.target.value) },
+    options.map(([v, texte]) => el("option", { value: v, selected: v === valeur }, texte)));
+  return el("div", { class: "reglage" }, el("label", {}, libelle), aide ? el("small", { class: "discret" }, aide) : null, select);
+}
+
+function compte(venice) {
+  const morceaux = [];
+  if (venice.diem !== null && venice.diem !== undefined) morceaux.push(`quota Venice : ${venice.diem.toFixed(2).replace(".", ",")} DIEM restants`);
+  if (venice.depense_jour !== undefined) {
+    morceaux.push(`dépensé aujourd'hui : ${dollars(venice.depense_jour)}`
+      + (venice.plafond_jour >= 0 ? ` sur ${dollars(venice.plafond_jour)} autorisés` : ""));
+  }
+  return el("p", { class: "discret compte-venice" }, morceaux.join(" · "));
+}
+
+// Section « Réglages » d'un nœud Venice ; se redessine à chaque changement
+// (les choix proposés dépendent du modèle)
+export function formulaireVenice(ed, id, type) {
+  const conteneur = el("section", { class: "section reglages venice" }, el("h3", {}, "Réglages"),
+    el("p", { class: "discret" }, "chargement du catalogue Venice…"));
+  let venice = null;
+  const reglage = (cle) => type.reglages.find((r) => r.cle === cle);
+  const valeur = (cle) => {
+    const v = ed.toile.noeuds[id]?.reglages?.[cle];
+    return v === undefined ? reglage(cle).defaut : v;
+  };
+  const changer = (valeurs) => {
+    ed.changerReglages(id, valeurs);
+    dessiner();
+  };
+  const generique = (cle, libelle) => controleReglage({ ...reglage(cle), libelle: libelle || reglage(cle).libelle },
+    valeur(cle), (v) => changer({ [cle]: v }));
+  const choixModele = (modeles, defaut, remise) => {
+    const nomDefaut = modeles.find((m) => m.id === defaut)?.nom || "aucun";
+    return liste("modèle", valeur("modele"), [["", `par défaut (${nomDefaut})`],
+      ...modeles.map((m) => [m.id, `${m.nom}${m.recommande ? " ★" : ""}`])], (v) => changer({ modele: v, ...remise }),
+    modeles.find((m) => m.id === (valeur("modele") || defaut))?.description?.slice(0, 200) || "");
+  };
+  const cout = (texte) => el("p", { class: "cout-venice" }, texte, el("span", { class: "discret" }, " · confirmé au lancement"));
+
+  const generer = () => {
+    const ident = valeur("modele") || venice.generation_defaut;
+    const m = venice.generation.find((x) => x.id === ident);
+    const lignes = [choixModele(venice.generation, venice.generation_defaut,
+      { taille: "", resolution: "", qualite: "", transparent: false })];
+    if (!m) return [...lignes, el("p", { class: "erreur" }, `Modèle inconnu de Venice : ${ident}`)];
+    lignes.push(generique("consigne", `consigne (${m.limite_consigne} caractères au plus)`));
+    if (m.famille === "pixel") {
+      lignes.push(liste("taille (px)", valeur("taille") || venice.tailles_pixel[0],
+        venice.tailles_pixel.map((t) => [t, t.replace("x", " × ")]), (v) => changer({ taille: v })));
+    } else {
+      lignes.push(liste("format", valeur("taille") || m.ratio_defaut || m.ratios[0],
+        m.ratios.map((r) => [r, r]), (v) => changer({ taille: v })));
+    }
+    if (m.famille === "tier") {
+      lignes.push(liste("résolution", valeur("resolution") || m.resolution_defaut || m.resolutions[0],
+        m.resolutions.map((r) => [r, r]), (v) => changer({ resolution: v })));
+    }
+    if (m.qualites.length) {
+      lignes.push(liste("qualité", valeur("qualite") || m.qualite_defaut || m.qualites[0],
+        m.qualites.map((q) => [q, q]), (v) => changer({ qualite: v })));
+    }
+    if (venice.styles.length) {
+      lignes.push(liste("style", valeur("style"), [["", "aucun"], ...venice.styles.map((s) => [s, s])],
+        (v) => changer({ style: v })));
+    }
+    lignes.push(generique("negatif"), generique("variantes"), generique("graine"));
+    if (m.transparent) lignes.push(generique("transparent"));
+    const unite = prix(m, { resolution: m.famille === "tier" ? valeur("resolution") : "", qualite: valeur("qualite") });
+    lignes.push(cout(`Coût estimé : ${dollars(unite * valeur("variantes"))}`));
+    return lignes;
+  };
+
+  const modifier = () => {
+    const ident = valeur("modele") || venice.edition_defaut;
+    const m = venice.edition.find((x) => x.id === ident);
+    const lignes = [choixModele(venice.edition, venice.edition_defaut, { ratio: "", resolution: "", transparent: false })];
+    if (!m) return [...lignes, el("p", { class: "erreur" }, `Modèle inconnu de Venice : ${ident}`)];
+    lignes.push(generique("consigne", `consigne (${m.limite_consigne} caractères au plus)`));
+    lignes.push(liste("format", valeur("ratio"), [["", "celui de l'image"],
+      ...m.ratios.filter((r) => r !== "auto").map((r) => [r, r])], (v) => changer({ ratio: v })));
+    if (m.famille === "tier") {
+      lignes.push(liste("résolution", valeur("resolution") || m.resolution_defaut || m.resolutions[0],
+        m.resolutions.map((r) => [r, r]), (v) => changer({ resolution: v })));
+    }
+    lignes.push(generique("format"));
+    if (m.transparent) lignes.push(generique("transparent"));
+    const references = ed.toile.noeuds[id].entrees?.references?.length || 0;
+    lignes.push(el("p", { class: "discret" }, m.max_images > 1
+      ? `Références : ${m.max_images - 1} au plus avec ce modèle.` : "Ce modèle n'accepte pas d'image de référence."));
+    const unite = prix(m, { resolution: m.famille === "tier" ? valeur("resolution") : "", images: 1 + references });
+    lignes.push(cout(`Coût estimé : ${dollars(unite)} par image à modifier`));
+    return lignes;
+  };
+
+  const contenu = () => {
+    const lignes = [];
+    if (venice.erreur) lignes.push(el("p", { class: "erreur" }, venice.erreur));
+    if (venice.disponible) lignes.push(compte(venice));
+    if (type.id === "venice_agrandir") {
+      const prixFacteur = venice.prix_agrandir?.[String(valeur("facteur"))];
+      return [...lignes, generique("facteur"), generique("creativite"),
+        prixFacteur !== undefined ? cout(`Coût estimé : ${dollars(prixFacteur)} par image`) : null].filter(Boolean);
+    }
+    if (type.id === "venice_detourer") {
+      return [...lignes, venice.prix_detourer !== undefined ? cout(`Coût estimé : ${dollars(venice.prix_detourer)} par image`) : null]
+        .filter(Boolean);
+    }
+    if (!venice.generation) {  // catalogue indisponible : réglages bruts
+      return [...lignes, ...type.reglages.map((r) => generique(r.cle))];
+    }
+    return [...lignes, ...(type.id === "venice_generer" ? generer() : modifier())];
+  };
+
+  const dessiner = () => {
+    if (!ed.toile.noeuds[id] || !venice) return;
+    conteneur.replaceChildren(el("h3", {}, "Réglages"), ...contenu());
+  };
+  chargerVenice().then((v) => { venice = v; dessiner(); }).catch((e) => {
+    conteneur.replaceChildren(el("h3", {}, "Réglages"), el("p", { class: "erreur" }, e.message));
+  });
+  return conteneur;
+}
+
+// Fenêtre de confirmation des appels payants d'un calcul ; retourne les
+// confirmations à renvoyer au serveur, ou null
+export async function confirmerPaiement({ noeuds, depense_jour: depense, plafond_jour: plafond, diem }) {
+  const erreurs = noeuds.filter((n) => n.erreur);
+  const total = noeuds.reduce((somme, n) => somme + (n.cout || 0), 0);
+  const situation = [];
+  if (depense !== null && depense !== undefined) {
+    situation.push(`Déjà dépensé aujourd'hui : ${dollars(depense)}${plafond >= 0 ? ` sur ${dollars(plafond)} autorisés` : ""}.`);
+  }
+  if (diem !== null && diem !== undefined) situation.push(`Quota Venice : ${diem.toFixed(2).replace(".", ",")} DIEM restants.`);
+  const contenu = el("div", { class: "confirmation-paiement" },
+    el("p", {}, "Ce calcul appelle Venice, un service payant :"),
+    el("ul", {}, noeuds.map((n) => el("li", {}, el("strong", {}, n.titre), " ",
+      n.erreur ? el("span", { class: "erreur" }, n.erreur)
+               : el("span", {}, `${n.detail} : `, el("strong", {}, dollars(n.cout)))))),
+    erreurs.length
+      ? el("p", { class: "erreur" }, "Corrige d'abord les réglages signalés.")
+      : el("p", {}, `Total : ${dollars(total)} au plus. Le calcul s'arrête avant tout appel qui dépasserait ce montant.`),
+    situation.length ? el("p", { class: "discret" }, situation.join(" ")) : null,
+    el("p", { class: "discret" }, "Les images reçues entrent dans la bibliothèque, même si tu annules ensuite."));
+  const boutons = erreurs.length ? [{ libelle: "Fermer", valeur: false, principal: true }]
+    : [{ libelle: "Annuler", valeur: false }, { libelle: `Payer et lancer (${dollars(total)})`, valeur: true, principal: true }];
+  if (!(await dialogue("Appels payants", contenu, boutons))) return null;
+  chargerVenice(true).catch(() => {});  // dépense du jour à rafraîchir
+  return Object.fromEntries(noeuds.map((n) => [n.noeud, { reglages: n.reglages, plafond: n.cout }]));
+}

@@ -7,6 +7,7 @@ import { urlFichier, urlMiniature, urlVignette } from "./api.js";
 import { typeNoeud, valeurReglage, libelleTypeDonnees, sortiesDuNoeud } from "./catalogue.js";
 import { controleReglage } from "./formulaires.js";
 import { choisirImage, ouvrirVisionneuse } from "./fenetres.js";
+import { formulaireVenice, dollars } from "./venice.js";
 
 const LIBELLES_ETAT = { a_jour: "à jour", perime: "périmé", jamais: "jamais calculé", incomplet: "incomplet" };
 const COULEURS_NOTES = ["#fff3b0", "#ffd6e0", "#cfe8ff", "#d4f5d0", "#e9e4dc"];
@@ -83,10 +84,12 @@ function panneauNoeud(ed, id) {
   return el("div", { class: "panneau" }, poignee(ed),
     el("div", { class: "entete-panneau" }, el("h2", {}, type.titre), badgeEtatNoeud(etat, id)),
     el("p", { class: "discret categorie" }, `${type.categorie} · ${id}`),
-    etat.erreur ? el("p", { class: "erreur" }, etat.erreur) : null,
+    etat.erreur ? el("p", { class: etat.attend?.length ? "discret" : "erreur" }, etat.erreur) : null,
+    etat.garde ? el("p", { class: "discret" }, "Réglages ou entrées changés depuis l'appel payant : son résultat "
+      + "reste utilisé tant que tu ne le relances pas.") : null,
     el("div", { class: "actions" },
       el("button", { class: "principal", disabled: ed.actif || etat.etat === "incomplet",
-                     onclick: () => ed.executer(id) }, "▶ Exécuter jusqu'ici"),
+                     onclick: () => ed.executer(id) }, type.payant ? "▶ Exécuter (payant)" : "▶ Exécuter jusqu'ici"),
       el("button", { disabled: ed.actif || etat.etat === "incomplet", title: "recalculer ce nœud même s'il est à jour",
                      onclick: () => ed.executer(id, true) }, "⟳"),
       el("button", { onclick: () => ed.dupliquer() }, "Dupliquer"),
@@ -94,7 +97,8 @@ function panneauNoeud(ed, id) {
     type.description ? el("details", { class: "section" }, el("summary", {}, "À quoi sert ce nœud"),
       el("p", {}, type.description)) : null,
     el("label", { class: "reglage" }, "titre affiché", titre),
-    reglages.length ? el("section", { class: "section reglages" }, el("h3", {}, "Réglages"), reglages) : null,
+    type.payant ? formulaireVenice(ed, id, type)
+      : reglages.length ? el("section", { class: "section reglages" }, el("h3", {}, "Réglages"), reglages) : null,
     type.entrees.length ? sectionEntrees(ed, id, type) : null,
     resultatsNoeud(ed, id));
 }
@@ -114,7 +118,8 @@ function calquesEntree(ed, id, type) {
 
 export function badgeEtatNoeud(etat, id) {
   const code = etat?.etat || "jamais";
-  return el("span", { class: `badge etat-${code}`, dataset: { etatNoeud: id } }, LIBELLES_ETAT[code]);
+  return el("span", { class: `badge etat-${code}`, dataset: { etatNoeud: id } },
+    etat?.garde ? "entrées modifiées" : LIBELLES_ETAT[code]);
 }
 
 function choixImage(valeur, changer) {
@@ -182,6 +187,9 @@ export function resultatsNoeud(ed, id) {
     section.append(el("div", { class: "palette-trouvee" }, palette.couleurs.map((c) =>
       el("span", { title: `${c.hex} : ${(100 * c.part).toFixed(1)} %` }, pastille(c.hex), `${(100 * c.part).toFixed(0)} %`)),
       el("span", { class: "discret" }, `papier ${(100 * palette.papier).toFixed(0)} %`)));
+  }
+  if (r.infos?.cout_estime !== undefined) {
+    section.append(el("p", { class: "discret" }, `Coût estimé : ${dollars(r.infos.cout_estime)} · images gardées dans la bibliothèque`));
   }
   if (r.infos?.facteur_mm) section.append(el("p", { class: "discret" }, `${r.infos.facteur_mm.toPrecision(4)} mm par unité du tracé`));
   // les sorties de détail (une couleur, une encre) reprennent des calques déjà montrés

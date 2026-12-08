@@ -414,3 +414,16 @@ input[type="color"] { width: 2.4rem; height: 2rem; padding: 0.1rem; border-radiu
 .compte-venice { margin: 0 0 0.4rem; }
 .confirmation-paiement ul { padding-left: 1.2rem; margin: 0.4rem 0; }
 .confirmation-paiement li { margin: 0.3rem 0; }
+
+/* pipette */
+.fenetre.pipette { overflow-y: auto; }
+.pipette-aide { margin: 0.6rem 1rem 0.3rem; }
+.pipette-zone { position: relative; margin: 0 1rem; display: grid; place-items: center; background: var(--piste); border-radius: 8px; }
+.pipette-image { max-width: 100%; max-height: 58vh; touch-action: none; cursor: crosshair; display: block; }
+.pipette-loupe { position: absolute; width: 132px; height: 132px; border-radius: 50%; border: 3px solid #fff;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 45%); pointer-events: none; }
+.pipette-survol { display: flex; align-items: center; gap: 0.5rem; margin: 0.5rem 1rem 0; min-height: 28px; font-variant-numeric: tabular-nums; }
+.pastille.grande { width: 1.6rem; height: 1.6rem; margin: 0; }
+.pipette-palette { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.4rem 1rem; align-items: center; }
+.pipette-couleur { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.5rem 0.2rem 0.25rem; min-height: 40px; border-radius: 999px; }
+.pipette-actions { margin: 0.4rem 1rem 0.9rem; justify-content: flex-end; }

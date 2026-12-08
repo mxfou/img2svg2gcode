@@ -164,7 +164,14 @@ function champPalette(r, valeur, changer, options) {
       options.paletteTrouvee?.length ? el("button", { class: "petit", onclick: () => {
         const trouvee = [...options.paletteTrouvee];
         changer(trouvee); dessiner(trouvee);
-      } }, "reprendre la palette trouvée") : null);
+      } }, "reprendre la palette trouvée") : null,
+      options.pipette ? el("button", {
+        class: "petit", disabled: !options.pipette.source,
+        title: options.pipette.source ? "choisir les couleurs sur l'image reçue" : "branche d'abord une image sur ce nœud",
+        onclick: async () => {
+          const choisie = await options.pipette.ouvrir([...couleurs]);
+          if (choisie) { changer(choisie); dessiner(choisie); }
+        } }, "🎯 pipette sur l'image…") : null);
     conteneur.replaceChildren(
       couleurs.length ? liste : el("span", { class: "discret" }, "palette trouvée automatiquement"), boutons);
   };

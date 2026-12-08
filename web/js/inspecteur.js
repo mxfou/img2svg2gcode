@@ -6,7 +6,7 @@ import { el, pastille } from "./outils.js";
 import { urlFichier, urlMiniature, urlVignette } from "./api.js";
 import { typeNoeud, valeurReglage, libelleTypeDonnees, sortiesDuNoeud } from "./catalogue.js";
 import { controleReglage } from "./formulaires.js";
-import { choisirImage, ouvrirVisionneuse } from "./fenetres.js";
+import { choisirImage, ouvrirVisionneuse, pipette } from "./fenetres.js";
 import { formulaireVenice, dollars } from "./venice.js";
 
 const LIBELLES_ETAT = { a_jour: "à jour", perime: "périmé", jamais: "jamais calculé", incomplet: "incomplet" };
@@ -77,6 +77,7 @@ function panneauNoeud(ed, id) {
   const reglages = type.reglages.map((r) => controleReglage(r, valeurReglage(noeud, r),
     (valeur) => ed.changerReglage(id, r.cle, valeur), {
       paletteTrouvee,
+      pipette: { source: imageEntree(ed, id, type), ouvrir: (palette) => pipette({ source: imageEntree(ed, id, type), palette }) },
       calquesEntree: calquesEntree(ed, id, type),
       choixImage: (valeur, changer) => choixImage(valeur, changer),
       reinitialiser: () => { ed.changerReglage(id, r.cle, r.defaut); ed.selectionChangee(); },
@@ -101,6 +102,19 @@ function panneauNoeud(ed, id) {
       : reglages.length ? el("section", { class: "section reglages" }, el("h3", {}, "Réglages"), reglages) : null,
     type.entrees.length ? sectionEntrees(ed, id, type) : null,
     resultatsNoeud(ed, id));
+}
+
+// Image reçue sur la première entrée d'un nœud (pour la pipette) : le
+// résultat du nœud d'avant s'il est calculé, sinon l'image de la bibliothèque
+// d'un nœud Image ; null sans flèche.
+function imageEntree(ed, id, type) {
+  const lien = ed.toile.noeuds[id].entrees?.[type.entrees[0]?.nom]?.[0];
+  if (!lien) return null;
+  const resultat = ed.etats[lien.noeud]?.resultat;
+  const calque = resultat?.sorties?.[lien.port]?.[0];
+  if (calque) return urlFichier(ed.id, lien.noeud, resultat.empreinte, calque.fichier);
+  const source = ed.toile.noeuds[lien.noeud];
+  return source?.type === "image" && source.reglages?.image ? `/api/bibliotheque/${source.reglages.image}/image` : null;
 }
 
 // Calques reçus sur la première entrée d'un nœud, d'après les résultats des

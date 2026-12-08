@@ -143,3 +143,131 @@ export function ouvrirVisionneuse({ titre, source, telechargement }) {
     telechargement ? el("a", { class: "bouton-lien", href: telechargement }, "Télécharger") : null);
   return ouvrir(fond);
 }
+
+// --- pipette : choisir les couleurs d'une palette sur une image -------------------
+// Toucher ou cliquer l'image ajoute la couleur de l'endroit, moyennée sur
+// quelques pixels (un pixel seul d'une photo est bruité). Au doigt, une loupe
+// montre ce qu'il y a sous le doigt : on glisse pour ajuster, la couleur est
+// prise quand on lève le doigt. Retourne la nouvelle palette, ou null.
+const COTE_ECHANTILLON = 2048;  // image réduite à ce côté pour l'échantillonnage
+
+const hexa = (rgb) => `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+
+export function pipette({ source, palette = [], maximum = 12 }) {
+  let couleurs = [...palette];
+  let pixels = null;  // ImageData de l'image (réduite), posée sur du blanc
+  const canevas = el("canvas", { class: "pipette-image", "aria-label": "image où prendre les couleurs" });
+  const loupe = el("canvas", { class: "pipette-loupe", width: 132, height: 132, hidden: true });
+  const teinte = el("span", { class: "pastille grande" });
+  const code = el("span", { class: "discret" }, "—");
+  const etat = el("p", { class: "discret" }, "chargement de l'image…");
+  const liste = el("div", { class: "pipette-palette" });
+  const appliquer = el("button", { class: "principal", onclick: () => fond.fermer(couleurs) }, "Appliquer la palette");
+  const fond = fenetre("pipette", "Pipette : couleurs de la palette",
+    el("p", { class: "discret pipette-aide" }, "Touche ou clique l'image : la couleur de l'endroit rejoint la palette, "
+      + "dans l'ordre (couleur 1, 2…). Touche une pastille pour la retirer."),
+    el("div", { class: "pipette-zone" }, canevas, loupe),
+    el("div", { class: "pipette-survol" }, teinte, code),
+    etat, liste,
+    el("div", { class: "actions pipette-actions" },
+      el("button", { onclick: () => fond.fermer(null) }, "Annuler"), appliquer));
+
+  const dessinerPalette = () => {
+    liste.replaceChildren(...couleurs.map((c, i) => el("button", {
+      class: "pipette-couleur", title: `retirer ${c}`, "aria-label": `retirer la couleur ${i + 1} (${c})`,
+      onclick: () => { couleurs.splice(i, 1); dessinerPalette(); },
+    }, el("span", { class: "pastille grande", style: { background: c } }), el("span", {}, `${i + 1}`))));
+    if (!couleurs.length) liste.append(el("span", { class: "discret" }, "palette vide : elle sera trouvée automatiquement"));
+    etat.textContent = couleurs.length >= maximum ? `${maximum} couleurs au plus : retire-en une pour en ajouter.` : "";
+  };
+
+  // Point de l'image sous le pointeur (coordonnées dans l'image réduite)
+  const point = (e) => {
+    const r = canevas.getBoundingClientRect();
+    return { x: Math.floor((e.clientX - r.left) / r.width * pixels.width),
+             y: Math.floor((e.clientY - r.top) / r.height * pixels.height) };
+  };
+  // Moyenne sur un carré d'environ 5 pixels de l'écran
+  const moyenne = ({ x, y }) => {
+    const rayon = Math.max(1, Math.round(2 * pixels.width / canevas.getBoundingClientRect().width));
+    const somme = [0, 0, 0];
+    let n = 0;
+    for (let j = Math.max(0, y - rayon); j <= Math.min(pixels.height - 1, y + rayon); j++) {
+      for (let i = Math.max(0, x - rayon); i <= Math.min(pixels.width - 1, x + rayon); i++) {
+        const k = 4 * (j * pixels.width + i);
+        somme[0] += pixels.data[k]; somme[1] += pixels.data[k + 1]; somme[2] += pixels.data[k + 2];
+        n++;
+      }
+    }
+    return n ? hexa(somme.map((s) => s / n)) : null;
+  };
+  const survoler = (e) => {
+    if (!pixels) return null;
+    const p = point(e);
+    if (p.x < 0 || p.y < 0 || p.x >= pixels.width || p.y >= pixels.height) return null;
+    const couleur = moyenne(p);
+    teinte.style.background = couleur;
+    code.textContent = couleur;
+    return { p, couleur };
+  };
+  const montrerLoupe = (e, p) => {
+    const zone = canevas.parentElement.getBoundingClientRect();
+    const ctx = loupe.getContext("2d");
+    const champ = 11;  // pixels de l'image montrés, agrandis 12 fois
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, loupe.width, loupe.height);
+    ctx.drawImage(canevas, p.x - (champ >> 1), p.y - (champ >> 1), champ, champ, 0, 0, loupe.width, loupe.height);
+    ctx.strokeStyle = "#000";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(loupe.width / 2 - 8, loupe.height / 2 - 8, 16, 16);
+    loupe.hidden = false;
+    // au-dessus du doigt, sans sortir de la zone
+    const x = Math.min(Math.max(e.clientX - zone.left - loupe.width / 2, 0), zone.width - loupe.width);
+    const y = e.clientY - zone.top - loupe.height - 36;
+    loupe.style.left = `${x}px`;
+    loupe.style.top = `${y < 0 ? e.clientY - zone.top + 36 : y}px`;
+  };
+  let appui = null;
+  canevas.addEventListener("pointerdown", (e) => {
+    if (!pixels) return;
+    canevas.setPointerCapture(e.pointerId);
+    appui = e.pointerId;
+    const s = survoler(e);
+    if (s && e.pointerType !== "mouse") montrerLoupe(e, s.p);
+  });
+  canevas.addEventListener("pointermove", (e) => {
+    const s = survoler(e);
+    if (s && appui === e.pointerId && e.pointerType !== "mouse") montrerLoupe(e, s.p);
+  });
+  const lacher = (e, prendre) => {
+    if (appui !== e.pointerId) return;
+    appui = null;
+    loupe.hidden = true;
+    const s = prendre ? survoler(e) : null;
+    if (s && couleurs.length < maximum && !couleurs.includes(s.couleur)) {
+      couleurs.push(s.couleur);
+      dessinerPalette();
+    }
+  };
+  canevas.addEventListener("pointerup", (e) => lacher(e, true));
+  canevas.addEventListener("pointercancel", (e) => lacher(e, false));
+
+  const image = new Image();
+  image.onload = () => {
+    const echelle = Math.min(1, COTE_ECHANTILLON / Math.max(image.naturalWidth, image.naturalHeight));
+    canevas.width = Math.max(1, Math.round(image.naturalWidth * echelle));
+    canevas.height = Math.max(1, Math.round(image.naturalHeight * echelle));
+    const ctx = canevas.getContext("2d", { willReadFrequently: true });
+    ctx.fillStyle = "#fff";  // transparence : le papier
+    ctx.fillRect(0, 0, canevas.width, canevas.height);
+    ctx.drawImage(image, 0, 0, canevas.width, canevas.height);
+    pixels = ctx.getImageData(0, 0, canevas.width, canevas.height);
+    dessinerPalette();
+  };
+  image.onerror = () => { etat.textContent = "Image illisible."; };
+  image.src = source;
+  dessinerPalette();
+  etat.textContent = "chargement de l'image…";
+  return ouvrir(fond);
+}

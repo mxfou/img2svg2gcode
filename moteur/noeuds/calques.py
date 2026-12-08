@@ -1,4 +1,4 @@
-"""Nœuds qui réorganisent les calques : en choisir, en fusionner."""
+"""Nœuds de calques : en choisir, en fusionner, les passer en noir et blanc."""
 
 import os
 import shutil
@@ -139,5 +139,52 @@ class FusionnerCalques(TypeNoeud):
             ctx.journal(f"   {premier['nom']} : {len(membres)} calques fusionnés ({', '.join(c['nom'] for c in membres)})")
 
 
+def seuiller(chemin, seuil, inverser):
+    """Image en noir et blanc pur (mode L, 0 ou 255) et part de noir : un
+    pixel dont la luminosité (de 0 à 100 %) est sous `seuil` devient noir,
+    les autres blancs ; `inverser` fait l'inverse. Les images 16 bits sont
+    lues sur toute leur plage."""
+    with Image.open(chemin) as image:
+        image.load()
+        if image.mode in ("I;16", "I;16B", "I;16L", "I"):
+            valeurs = np.asarray(image, dtype=np.float64) / 65535.0
+        else:
+            valeurs = np.asarray(image.convert("L"), dtype=np.float64) / 255.0
+    noir = valeurs < seuil / 100.0
+    if inverser:
+        noir = ~noir
+    return Image.fromarray(np.where(noir, 0, 255).astype(np.uint8), "L"), float(noir.mean())
+
+
+class Seuil(TypeNoeud):
+    id = "seuil"
+    titre = "Seuil (noir et blanc)"
+    categorie = "Calques"
+    description = ("Passe chaque calque en noir et blanc pur : un pixel plus foncé que le seuil devient noir, "
+                   "les autres blancs. À placer avant la vectorisation d'un dessin au trait (lineart…), dont "
+                   "les bords adoucis donneraient sinon des pointillés ; pour rendre les ombres d'une photo, "
+                   "un tramage convient mieux.")
+    entrees = (Port("images", "images", "calques"),)
+    sorties = (Port("images", "images", "calques"),)
+    reglages = (
+        Reglage("seuil", "seuil (%)", "reel", 50.0, 0, 100, 1,
+                aide="luminosité sous laquelle un pixel devient noir"),
+        Reglage("inverser", "inverser (le clair devient noir)", "booleen", False),
+    )
+    fonctions = (seuiller,)
+
+    def empreinte_extra(self, reglages, env):
+        return versions("numpy", "pillow")
+
+    def executer(self, ctx):
+        r = ctx.reglages
+        for calque in ctx.entrees["images"]:
+            image, noir = seuiller(calque["chemin"], r["seuil"], r["inverser"])
+            image.save(ctx.chemin(f"{calque['nom']}.png"))
+            ctx.ajouter("images", f"{calque['nom']}.png", calque["nom"], calque["meta"])
+            ctx.journal(f"   {calque['nom']} : {noir * 100:.1f} % de noir")
+
+
 enregistrer(ChoisirCalques())
 enregistrer(FusionnerCalques())
+enregistrer(Seuil())

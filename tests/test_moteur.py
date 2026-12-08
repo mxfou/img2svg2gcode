@@ -407,3 +407,34 @@ def test_poser_sur_papier_garde_le_gris(tmp_path):
     assert opaque["chemin"] == str(tmp_path / "opaque.png")
     image = Image.open(la["chemin"])
     assert image.mode == "L" and np.asarray(image).tolist() == [[255, 0]]
+
+
+def test_seuil_noir_et_blanc(tmp_path, donnees):
+    from moteur.noeuds.calques import seuiller
+    Image.fromarray(np.array([[0, 127, 128, 255]], dtype=np.uint8), "L").save(tmp_path / "gris.png")
+    image, noir = seuiller(tmp_path / "gris.png", 50, False)
+    assert image.mode == "L" and np.asarray(image).tolist() == [[0, 0, 255, 255]] and noir == 0.5
+    image, _ = seuiller(tmp_path / "gris.png", 50, True)
+    assert np.asarray(image).tolist() == [[255, 255, 0, 0]]
+    image, _ = seuiller(tmp_path / "gris.png", 0, False)
+    assert np.asarray(image).tolist() == [[255, 255, 255, 255]]
+    # 16 bits : lu sur toute sa plage
+    Image.fromarray(np.array([[0, 30000, 40000, 65535]], dtype=np.uint16)).save(tmp_path / "16.png")
+    assert np.asarray(seuiller(tmp_path / "16.png", 50, False)[0]).tolist() == [[0, 0, 255, 255]]
+
+    # dans une toile : un calque par calque reçu, métadonnées gardées
+    t = toile.nouvelle_toile("essai")
+    t["noeuds"] = {
+        "image": {"type": "image", "reglages": {"image": _image(donnees)}},
+        "niveaux": {"type": "niveaux", "reglages": {"nombre": 2},
+                    "entrees": {"images": [{"noeud": "image", "port": "image"}]}},
+        "seuil": {"type": "seuil", "reglages": {"seuil": 60},
+                  "entrees": {"images": [{"noeud": "niveaux", "port": "niveaux"}]}},
+    }
+    t = toile.valider(t)[0]
+    ident = donnees.creer(t)
+    execution.executer(t, donnees.dossier_toile(ident), donnees.env)
+    sortie = execution.etats(t, donnees.dossier_toile(ident), donnees.env)["seuil"]["resultat"]
+    assert [(c["nom"], c["meta"]["niveau"]) for c in sortie["sorties"]["images"]] == [("image_0", 0), ("image_50", 50)]
+    for c in sortie["sorties"]["images"]:
+        assert set(np.unique(np.asarray(Image.open(os.path.join(sortie["dossier"], c["fichier"]))))) <= {0, 255}

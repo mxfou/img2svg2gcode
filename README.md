@@ -17,13 +17,15 @@ Pour traiter une couleur à part, on branche une de ses sorties : la séparation
 
 Les entrées et sorties sont typées (images, luminosité 16 bits, tracés SVG, G-code) : on ne peut brancher que des données compatibles.
 
+Une image transparente (un détourage de Venice…) arrive dans les nœuds de calcul posée sur du blanc, le papier : ce qui reste sous la transparence n'est ni filtré ni tracé. Les nœuds Venice la reçoivent telle quelle.
+
 ### Les nœuds
 
 | Catégorie | Nœuds |
 |---|---|
 | Entrées | **Image** : une image de la bibliothèque, redressée (EXIF), posée sur du blanc si elle est transparente, réduite si elle est grande |
 | Séparation | **Séparation CMJN** (+ normalisation locale), **Niveaux** (découpage par intensité), **Déformation et tramage**, **Séparation en couleurs** (palette k-means ou imposée), **Normalisation par couleur** |
-| Calques | **Choisir des calques** |
+| Calques | **Choisir des calques**, **Fusionner des calques** (regrouper des couleurs en moins de stylos), **Seuil** (noir et blanc pur, avant la vectorisation d'un dessin au trait) |
 | Tracé | **Vectorisation** (AutoTrace, lignes médianes), **G-code** (taille du dessin, nettoyage, parcours optimisé), **Rendu du G-code** (aperçu de chaque encre et superposition) |
 | Venice | **Générer**, **Modifier** (avec images de référence), **Agrandir**, **Détourer** : appels payants, voir plus bas |
 | G'MIC | **les 1 123 filtres** du greffon G'MIC (ceux de GIMP, filtres de la communauté compris), et une **commande G'MIC libre** |

@@ -83,10 +83,22 @@ class NoeudVenice(TypeNoeud):
     def payer(self, ctx, venice, cout, appel, details):
         return venice.payer(cout, appel, {"noeud": ctx.noeud, "type": self.id, **details})
 
+    def nom_bibliotheque(self, ctx, nom, details):
+        """Nom de l'image dans la bibliothèque : ce qui permet de la retrouver."""
+        consigne = " ".join((details.get("consigne") or "").split())[:60]
+        if self.id == "venice_generer":
+            return consigne or nom
+        if self.id == "venice_modifier":
+            return f"{nom} : {consigne}"
+        if self.id == "venice_agrandir":
+            return f"{nom} agrandie ×{ctx.reglages['facteur']}"
+        return f"{nom} détourée"
+
     def garder(self, ctx, octets, nom, meta, details):
         """Image reçue : dans la bibliothèque d'abord, puis dans le résultat du nœud."""
         try:
-            fiche = ctx.env.bibliotheque.ajouter(octets, {"nom": nom, "origine": f"Venice · {self.titre}", **details})
+            fiche = ctx.env.bibliotheque.ajouter(octets, {"nom": self.nom_bibliotheque(ctx, nom, details),
+                                                          "origine": f"Venice · {self.titre}", **details})
         except ValueError:
             raise ValueError("Venice a renvoyé autre chose qu'une image") from None
         chemin, _ = ctx.env.bibliotheque.chemin_image(fiche["id"])

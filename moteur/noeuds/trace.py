@@ -66,8 +66,8 @@ class GCode(TypeNoeud):
         Reglage("nettoyage", "longueur min des traits (mm)", "reel", 1.0, 0, 50, 0.1),
         Reglage("approximation", "longueur des segments d'approximation des courbes (mm)", "reel", 0.5,
                 0.01, 2, 0.01),
-        Reglage("hauteur_deplacement", "hauteur de déplacement à vide (mm)", "reel", 2.0, 1, 15, 1),
-        Reglage("hauteur_ecriture", "hauteur d'écriture (mm)", "reel", -2.0, -10, 0, 0.1),
+        Reglage("hauteur_deplacement", "hauteur de déplacement à vide (mm)", "reel", 3.0, 1, 15, 1),
+        Reglage("hauteur_ecriture", "hauteur d'écriture (mm)", "reel", -4.0, -10, 0, 0.1),
         Reglage("inverser_y", "inverser l'axe Y (origine en bas à gauche, convention CNC)", "booleen", False),
     )
     fonctions = (_preparer_encre, ip.optimiser_traces, ip._construire_arbre, ip._ecrire_svg_segments,

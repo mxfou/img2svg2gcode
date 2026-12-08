@@ -2,9 +2,22 @@
 // (moteur/registre.py, Reglage) : `controleReglage(reglage, valeur, changer)`
 // retourne un élément ; `changer(nouvelleValeur)` est appelé à chaque modification.
 
-import { el } from "./outils.js";
+import { el, pastille } from "./outils.js";
 
 const MOTIF_TEXTE_INTERDIT = /["$\\{}\u0000-\u001f]/;
+const MOTIF_RANGS = /^\s*\d+(\s*-\s*\d+)?(\s*,\s*\d+(\s*-\s*\d+)?)*\s*$/;
+
+// Rangs d'un texte comme « 2, 4-6 », dans l'ordre et sans doublon (lire_rangs côté serveur)
+function lireRangs(texte) {
+  const rangs = [];
+  for (const morceau of texte.split(",")) {
+    const bornes = morceau.split("-").map(Number);
+    const [debut, fin] = [bornes[0], bornes[bornes.length - 1]];
+    const pas = fin >= debut ? 1 : -1;
+    for (let rang = debut; rang !== fin + pas; rang += pas) if (!rangs.includes(rang)) rangs.push(rang);
+  }
+  return rangs;
+}
 
 function arrondir(valeur) {
   return Number.isInteger(valeur) ? valeur : Math.round(valeur * 10000) / 10000;
@@ -65,6 +78,52 @@ function champPoint(r, valeur, changer) {
     });
   }
   return el("div", { class: "controle point" }, el("span", {}, "x"), champs[0], el("span", {}, "y"), champs[1]);
+}
+
+// Rangs de calques : un texte (« 2, 4-5 »), et une case par calque reçu
+// quand les nœuds d'avant sont calculés (cocher ajoute le rang à la fin)
+function champRangs(valeur, changer, calques) {
+  const champ = el("input", { type: "text", value: valeur, maxlength: 200, spellcheck: "false",
+                              "aria-label": "rangs des calques" });
+  const valide = (texte) => MOTIF_RANGS.test(texte) && lireRangs(texte).every((r) => r >= 1 && r <= 999);
+  const cases = [];
+  const cocher = () => {
+    const choisis = valide(champ.value) ? lireRangs(champ.value) : [];
+    cases.forEach((c, i) => { c.checked = choisis.includes(i + 1); });
+  };
+  champ.addEventListener("change", () => {
+    if (!valide(champ.value)) {
+      champ.setCustomValidity("rangs de 1 à 999 : « 1 », « 2, 4-5 »…");
+      champ.reportValidity();
+      return;
+    }
+    champ.setCustomValidity("");
+    changer(champ.value.trim());
+    cocher();
+  });
+  if (!calques) {
+    return el("div", { class: "champ-rangs" }, champ,
+      el("small", { class: "discret" }, "Calcule les nœuds d'avant pour choisir dans la liste de leurs calques."));
+  }
+  const liste = calques.map((calque, i) => {
+    const boite = el("input", { type: "checkbox" });
+    boite.addEventListener("change", () => {
+      let rangs = valide(champ.value) ? lireRangs(champ.value) : [];
+      rangs = boite.checked ? [...rangs, i + 1] : rangs.filter((r) => r !== i + 1);
+      if (!rangs.length) {  // il faut garder au moins un calque
+        boite.checked = true;
+        return;
+      }
+      champ.value = rangs.join(", ");
+      champ.setCustomValidity("");
+      changer(champ.value);
+    });
+    cases.push(boite);
+    return el("label", { class: "case-calque" }, boite, el("span", { class: "rang" }, `${i + 1}`),
+      calque.meta?.encre?.hex ? pastille(calque.meta.encre.hex) : null, el("span", {}, calque.nom));
+  });
+  cocher();
+  return el("div", { class: "champ-rangs" }, champ, el("div", { class: "cases-calques" }, liste));
 }
 
 function champTexte(r, valeur, changer) {
@@ -149,6 +208,9 @@ export function controleReglage(r, valeur, changer, options = {}) {
       break;
     case "image":
       controle = options.choixImage(valeur, changer);
+      break;
+    case "rangs":
+      controle = champRangs(valeur, changer, options.calquesEntree);
       break;
     default:
       controle = el("span", { class: "discret" }, `réglage non pris en charge (${r.type})`);

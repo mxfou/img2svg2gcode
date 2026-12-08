@@ -3,9 +3,13 @@
   "version": 1,
   "code": "2c19e1fbdf51c57e"
  },
+ "choisir_calques": {
+  "version": 1,
+  "code": "dd9c155b964a259b"
+ },
  "cmjn": {
-  "version": 2,
-  "code": "5a83c31d81dbf7a5"
+  "version": 3,
+  "code": "14896916234dd5c4"
  },
  "deformation": {
   "version": 1,
@@ -40,7 +44,7 @@
   "code": "aa0a1d2282427792"
  },
  "separation_couleurs": {
-  "version": 2,
-  "code": "fa63b6fa874f78b9"
+  "version": 3,
+  "code": "4acd4a68b1c4cade"
  }
 }

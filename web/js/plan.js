@@ -9,8 +9,8 @@
 //   ou glisser de l'une à l'autre ; lâcher sur le fond : ajouter un nœud branché.
 // Le plan ne modifie pas la toile : il appelle les `rappels` de l'éditeur.
 
-import { el, elSvg } from "./outils.js";
-import { typeNoeud } from "./catalogue.js";
+import { el, elSvg, pastille } from "./outils.js";
+import { typeNoeud, sortiesDuNoeud } from "./catalogue.js";
 import { urlFichier, urlMiniature, urlVignette } from "./api.js";
 
 const ZOOM_MIN = 0.12;
@@ -184,14 +184,18 @@ export class Plan {
         el("div", { class: "noeud-erreur" }, "type de nœud inconnu"));
       return element;
     }
+    const resultat = this.etats[id]?.resultat;
     const port = (cote, p) => {
       const connecteur = el("span", { class: "connecteur" });
       this.connecteurs.set(`${id}|${cote}|${p.nom}`, connecteur);
       const nom = el("span", { class: "port-nom" }, p.libelle);
+      // sortie d'une couleur ou d'une encre : sa couleur, une fois calculée
+      const encres = new Set((p.detail && resultat?.sorties?.[p.nom] || []).map((c) => c.meta?.encre?.hex));
+      const teinte = encres.size === 1 && [...encres][0] ? pastille([...encres][0]) : null;
       return el("div", {
-        class: `port ${cote} type-${p.type}`, title: p.libelle,
+        class: `port ${cote} type-${p.type}${p.detail ? " detail" : ""}`, title: p.libelle,
         dataset: { noeud: id, port: p.nom, type: p.type, cote, multiple: p.multiple ? "1" : "" },
-      }, cote === "entree" ? [connecteur, nom] : [nom, connecteur]);
+      }, cote === "entree" ? [connecteur, nom] : [teinte, nom, connecteur].filter(Boolean));
     };
     element.append(...[
       el("div", { class: "noeud-entete", title: type.description },
@@ -199,7 +203,7 @@ export class Plan {
         el("span", { class: "noeud-indicateur", title: LIBELLES_ETAT[etat] })),
       el("div", { class: "noeud-ports" },
         el("div", { class: "ports-entree" }, type.entrees.map((p) => port("entree", p))),
-        el("div", { class: "ports-sortie" }, type.sorties.map((p) => port("sortie", p)))),
+        el("div", { class: "ports-sortie" }, sortiesDuNoeud(type, noeud).map((p) => port("sortie", p)))),
       this.vignette(id, noeud, type),
       this.etats[id]?.etat === "incomplet" ? el("div", { class: "noeud-erreur" }, this.etats[id].erreur) : null,
     ].filter(Boolean));

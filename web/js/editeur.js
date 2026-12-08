@@ -7,7 +7,7 @@
 
 import { $, el, notifier, dialogue, lireStockage, ecrireStockage, LIBELLES_EXECUTION, EXECUTION_ACTIVE } from "./outils.js";
 import { api } from "./api.js";
-import { typeNoeud } from "./catalogue.js";
+import { typeNoeud, sortiesDuNoeud, reglagesDesSorties } from "./catalogue.js";
 import { Plan, cleLien } from "./plan.js";
 import { choisirType } from "./fenetres.js";
 import { contenuInspecteur, resultatsNoeud, badgeEtatNoeud } from "./inspecteur.js";
@@ -430,7 +430,8 @@ export class Editeur {
     this.modifier((toile) => {
       toile.noeuds[id] = { type: ident, position: [Math.round(position.x), Math.round(position.y)], reglages: {}, entrees: {} };
       if (connexion) {
-        const autre = (connexion.cote === "sortie" ? type.entrees : type.sorties).find((p) => p.type === connexion.type);
+        const sorties = sortiesDuNoeud(type, toile.noeuds[id]);
+        const autre = (connexion.cote === "sortie" ? type.entrees : sorties).find((p) => p.type === connexion.type);
         if (autre && connexion.cote === "sortie") {
           toile.noeuds[id].entrees[autre.nom] = [{ noeud: connexion.noeud, port: connexion.port }];
         } else if (autre) {
@@ -498,9 +499,31 @@ export class Editeur {
   }
 
   changerReglage(id, cle, valeur) {
+    const type = typeNoeud(this.toile.noeuds[id].type);
+    const sorties = !!type && reglagesDesSorties(type).has(cle);  // nombre de couleurs, palette…
+    let retirees = 0;
     this.modifier((toile) => {
       toile.noeuds[id].reglages = { ...toile.noeuds[id].reglages, [cle]: valeur };
-    }, { fusion: `${id}.${cle}`, redessiner: noeudAffichageDepend(cle) });
+      if (sorties) retirees = this.retirerFlechesOrphelines(toile, id);
+    }, { fusion: `${id}.${cle}`, redessiner: noeudAffichageDepend(cle) || sorties });
+    if (retirees) {
+      notifier(retirees > 1 ? `${retirees} flèches retirées : leurs sorties n'existent plus`
+                            : "1 flèche retirée : sa sortie n'existe plus");
+    }
+  }
+
+  // Retire les flèches qui partent d'une sortie disparue du nœud `id`
+  retirerFlechesOrphelines(toile, id) {
+    const noms = new Set(sortiesDuNoeud(typeNoeud(toile.noeuds[id].type), toile.noeuds[id]).map((p) => p.nom));
+    let retirees = 0;
+    for (const noeud of Object.values(toile.noeuds)) {
+      for (const [port, liens] of Object.entries(noeud.entrees || {})) {
+        const gardes = liens.filter((l) => l.noeud !== id || noms.has(l.port));
+        retirees += liens.length - gardes.length;
+        noeud.entrees[port] = gardes;
+      }
+    }
+    return retirees;
   }
 
   supprimerSelection() {

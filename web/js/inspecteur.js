@@ -4,7 +4,7 @@
 
 import { el, pastille } from "./outils.js";
 import { urlFichier, urlMiniature, urlVignette } from "./api.js";
-import { typeNoeud, valeurReglage, libelleTypeDonnees } from "./catalogue.js";
+import { typeNoeud, valeurReglage, libelleTypeDonnees, sortiesDuNoeud } from "./catalogue.js";
 import { controleReglage } from "./formulaires.js";
 import { choisirImage, ouvrirVisionneuse } from "./fenetres.js";
 
@@ -76,6 +76,7 @@ function panneauNoeud(ed, id) {
   const reglages = type.reglages.map((r) => controleReglage(r, valeurReglage(noeud, r),
     (valeur) => ed.changerReglage(id, r.cle, valeur), {
       paletteTrouvee,
+      calquesEntree: calquesEntree(ed, id, type),
       choixImage: (valeur, changer) => choixImage(valeur, changer),
       reinitialiser: () => { ed.changerReglage(id, r.cle, r.defaut); ed.selectionChangee(); },
     }));
@@ -96,6 +97,19 @@ function panneauNoeud(ed, id) {
     reglages.length ? el("section", { class: "section reglages" }, el("h3", {}, "Réglages"), reglages) : null,
     type.entrees.length ? sectionEntrees(ed, id, type) : null,
     resultatsNoeud(ed, id));
+}
+
+// Calques reçus sur la première entrée d'un nœud, d'après les résultats des
+// nœuds branchés (null si l'un d'eux n'est pas encore calculé)
+function calquesEntree(ed, id, type) {
+  const liens = ed.toile.noeuds[id].entrees?.[type.entrees[0]?.nom] || [];
+  const calques = [];
+  for (const lien of liens) {
+    const sortie = ed.etats[lien.noeud]?.resultat?.sorties?.[lien.port];
+    if (!sortie) return null;
+    calques.push(...sortie);
+  }
+  return liens.length ? calques : null;
 }
 
 export function badgeEtatNoeud(etat, id) {
@@ -132,7 +146,7 @@ function sectionEntrees(ed, id, type) {
         el("ol", {}, liens.map((lien, i) => {
           const source = ed.toile.noeuds[lien.noeud];
           const typeSource = typeNoeud(source?.type);
-          const port = typeSource?.sorties.find((s) => s.nom === lien.port);
+          const port = typeSource ? sortiesDuNoeud(typeSource, source).find((s) => s.nom === lien.port) : null;
           return el("li", {},
             el("span", {}, `${source?.titre || typeSource?.titre || lien.noeud} · ${port?.libelle || lien.port}`),
             liens.length > 1 ? el("button", { class: "petit", title: "monter", disabled: i === 0,
@@ -170,7 +184,8 @@ export function resultatsNoeud(ed, id) {
       el("span", { class: "discret" }, `papier ${(100 * palette.papier).toFixed(0)} %`)));
   }
   if (r.infos?.facteur_mm) section.append(el("p", { class: "discret" }, `${r.infos.facteur_mm.toPrecision(4)} mm par unité du tracé`));
-  for (const sortie of type.sorties) {
+  // les sorties de détail (une couleur, une encre) reprennent des calques déjà montrés
+  for (const sortie of type.sorties.filter((p) => !p.detail)) {
     const calques = r.sorties?.[sortie.nom] || [];
     section.append(el("h4", {}, `${sortie.libelle} `, el("span", { class: "discret" }, `(${calques.length})`)));
     if (sortie.type === "gcode") {

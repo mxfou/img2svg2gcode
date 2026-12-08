@@ -254,3 +254,63 @@ def test_versions_des_noeuds_a_jour():
     """Le code d'un type de nœud n'a pas changé sans que sa version soit
     montée (sinon d'anciens résultats seraient réutilisés en silence)."""
     assert versions_noeuds.problemes() == []
+
+
+def test_une_sortie_par_couleur_et_par_encre(donnees):
+    """La séparation en couleurs a une sortie par couleur de la palette (selon
+    la palette ou le nombre de couleurs), la séparation CMJN une par encre :
+    chacune porte le calque correspondant de la sortie complète."""
+    couleurs = registre.type_noeud("separation_couleurs")
+    noms = lambda reglages: [p.nom for p in couleurs.sorties_du_noeud(couleurs.valider_reglages(reglages)[0])]
+    assert noms({"palette": ["#c81e1e", "#2828b4"]}) == ["couleurs", "couleur1", "couleur2", "luminosite", "aplats"]
+    assert noms({"nombre": 4})[1:5] == ["couleur1", "couleur2", "couleur3", "couleur4"]
+    cmjn = registre.type_noeud("cmjn")
+    assert [p.nom for p in cmjn.sorties_du_noeud({})] == ["encres", "cyan", "magenta", "jaune", "noir"]
+
+    t, ident = _toile_couleurs(donnees)
+    t["noeuds"]["cmjn"] = {"type": "cmjn", "position": [0, 300], "reglages": {},
+                           "entrees": {"image": [{"noeud": "image", "port": "image"}]}}
+    t = toile.valider(t)[0]
+    dossier = donnees.dossier_toile(ident)
+    execution.executer(t, dossier, donnees.env, cible="separation")
+    execution.executer(t, dossier, donnees.env, cible="cmjn")
+    etats = execution.etats(t, dossier, donnees.env)
+    sorties = etats["separation"]["resultat"]["sorties"]
+    assert [c["nom"] for c in sorties["couleur2"]] == ["couleur2_2828b4"]
+    assert sorties["couleur1"][0]["fichier"] == sorties["couleurs"][0]["fichier"]
+    sorties = etats["cmjn"]["resultat"]["sorties"]
+    assert [c["nom"] for c in sorties["jaune"]] == ["yellow"]
+    assert sorties["jaune"][0]["meta"]["encre"]["hex"] == "#fff200"
+
+
+def test_fleche_depuis_une_sortie_disparue(donnees):
+    """Moins de couleurs : la flèche partie de « couleur 3 » est refusée à
+    l'enregistrement, et retirée (avec un avertissement) à la relecture."""
+    t, _ = _toile_couleurs(donnees)
+    t["noeuds"]["normalisation"]["entrees"]["couleurs"] = [{"noeud": "separation", "port": "couleur3"}]
+    with pytest.raises(ValueError, match="sortie inconnue 'couleur3'"):
+        toile.valider(t)
+    propre, avertissements = toile.valider(t, strict=False)
+    assert "couleurs" not in propre["noeuds"]["normalisation"]["entrees"]
+    assert any("flèche retirée" in a for a in avertissements)
+    t["noeuds"]["separation"]["reglages"]["palette"] = ["#c81e1e", "#2828b4", "#000000"]
+    assert toile.valider(t)[0]["noeuds"]["normalisation"]["entrees"]["couleurs"][0]["port"] == "couleur3"
+
+
+def test_choisir_des_calques(donnees):
+    t, ident = _toile_couleurs(donnees)
+    t["noeuds"]["choix"] = {"type": "choisir_calques", "position": [0, 300], "reglages": {"rangs": "2, 1, 5"},
+                            "entrees": {"images": [{"noeud": "separation", "port": "couleurs"}]}}
+    t = toile.valider(t)[0]
+    assert t["noeuds"]["choix"]["reglages"]["rangs"] == "2, 1, 5"
+    dossier = donnees.dossier_toile(ident)
+    execution.executer(t, dossier, donnees.env, cible="choix")
+    resultat = execution.etats(t, dossier, donnees.env)["choix"]["resultat"]
+    assert [c["nom"] for c in resultat["sorties"]["images"]] == ["couleur2_2828b4", "couleur1_c81e1e"]
+    assert resultat["sorties"]["images"][0]["meta"]["encre"]["hex"] == "#2828b4"
+    assert "pas de rang 5" in resultat["avertissements"][0]
+    t["noeuds"]["choix"]["reglages"]["rangs"] = "7"
+    with pytest.raises(ValueError, match="aucun calque"):
+        execution.executer(t, dossier, donnees.env, cible="choix")
+    with pytest.raises(ValueError, match="rangs attendus"):
+        toile.valider({**t, "noeuds": {**t["noeuds"], "choix": {**t["noeuds"]["choix"], "reglages": {"rangs": "0"}}}})

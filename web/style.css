@@ -399,3 +399,11 @@ input[type="color"] { width: 2.4rem; height: 2rem; padding: 0.1rem; border-radiu
   .barre-outils { gap: 0.25rem; }
   .barre-outils .principal { order: 10; flex: 1; }
 }
+
+/* sorties de détail (une couleur, une encre) et choix de calques */
+.port.detail .port-nom { font-style: italic; }
+.port .pastille { width: 9px; height: 9px; margin-right: 0; }
+.champ-rangs { display: flex; flex-direction: column; gap: 0.4rem; }
+.cases-calques { display: flex; flex-direction: column; gap: 0.15rem; max-height: 16rem; overflow-y: auto; }
+.case-calque { display: flex; align-items: center; gap: 0.4rem; min-height: 36px; font-size: 0.9rem; cursor: pointer; }
+.case-calque .rang { min-width: 1.4rem; text-align: right; color: var(--discret); font-variant-numeric: tabular-nums; }

@@ -36,6 +36,23 @@ MOTIF_ID_IMAGE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
 # ($, {…}), échappements et retours à la ligne.
 MOTIF_TEXTE_INTERDIT = re.compile(r'["$\\{}\x00-\x1f]')
 COULEURS_MAX = 12
+# Rangs de calques : « 1 », « 2, 4-6 »… (rangs de 1 à RANG_MAX)
+MOTIF_RANGS = re.compile(r"^\s*\d+(\s*-\s*\d+)?(\s*,\s*\d+(\s*-\s*\d+)?)*\s*$")
+RANG_MAX = 999
+
+
+def lire_rangs(texte):
+    """Rangs (à partir de 1) d'un texte comme « 2, 4-6 », dans l'ordre donné
+    et sans doublon ; un intervalle décroissant (« 6-4 ») est parcouru à rebours."""
+    rangs = []
+    for morceau in texte.split(","):
+        bornes = [int(b) for b in morceau.split("-")]
+        debut, fin = bornes[0], bornes[-1]
+        pas = 1 if fin >= debut else -1
+        for rang in range(debut, fin + pas, pas):
+            if rang not in rangs:
+                rangs.append(rang)
+    return rangs
 
 
 @dataclass(frozen=True)
@@ -46,10 +63,23 @@ class Port:
     libelle: str
     multiple: bool = True     # entrée : plusieurs flèches, leurs calques se suivent
     optionnel: bool = False   # entrée : le nœud s'exécute sans flèche branchée
+    # Sortie : une partie des calques d'une autre sortie (un calque, une
+    # encre), pour lui appliquer un traitement à part ; ses fichiers sont ceux
+    # de l'autre sortie.
+    detail: bool = False
+    # Sortie répétée : une sortie de détail par calque, nommées `nom1`,
+    # `nom2`…, autant que d'éléments dans le réglage liste `repetition[0]` ou,
+    # s'il est vide, que la valeur du réglage `repetition[1]`.
+    repetition: tuple = ()
 
     def en_json(self):
-        return {"nom": self.nom, "type": self.type, "libelle": self.libelle,
-                "multiple": self.multiple, "optionnel": self.optionnel}
+        donnees = {"nom": self.nom, "type": self.type, "libelle": self.libelle,
+                   "multiple": self.multiple, "optionnel": self.optionnel}
+        if self.detail:
+            donnees["detail"] = True
+        if self.repetition:
+            donnees["repetition"] = {"liste": self.repetition[0], "nombre": self.repetition[1]}
+        return donnees
 
 
 @dataclass(frozen=True)
@@ -66,7 +96,8 @@ class Reglage:
     - `texte` : sans guillemets, `$`, accolades ni retour à la ligne ;
     - `commande` : commande G'MIC libre (4000 caractères au plus) ;
     - `palette` : liste de couleurs "#rrggbb" (vide : automatique) ;
-    - `image` : identifiant d'une image de la bibliothèque.
+    - `image` : identifiant d'une image de la bibliothèque ;
+    - `rangs` : rangs de calques, « 1 », « 2, 4-6 »… (voir `lire_rangs`).
     """
     cle: str
     libelle: str
@@ -156,6 +187,11 @@ class Reglage:
             if not isinstance(valeur, str) or (valeur and not MOTIF_ID_IMAGE.match(valeur)):
                 raise self._erreur("identifiant d'image de la bibliothèque attendu")
             return valeur
+        if self.type == "rangs":
+            if (not isinstance(valeur, str) or len(valeur) > 200 or not MOTIF_RANGS.match(valeur)
+                    or not all(1 <= int(n) <= RANG_MAX for n in re.findall(r"\d+", valeur))):
+                raise self._erreur(f"rangs attendus, de 1 à {RANG_MAX} : « 1 », « 2, 4-6 »…")
+            return ", ".join(m.strip().replace(" ", "") for m in valeur.split(","))
         raise self._erreur(f"type de réglage inconnu : {self.type}")
 
 
@@ -178,6 +214,19 @@ class TypeNoeud:
 
     def reglage(self, cle):
         return next((r for r in self.reglages if r.cle == cle), None)
+
+    def sorties_du_noeud(self, reglages):
+        """Sorties d'un nœud de ce type selon ses réglages (validés) : chaque
+        sortie répétée devient `nom1`, `nom2`… (voir `Port.repetition`)."""
+        ports = []
+        for p in self.sorties:
+            if not p.repetition:
+                ports.append(p)
+                continue
+            liste, nombre = p.repetition
+            n = len(reglages.get(liste) or []) or int(reglages.get(nombre) or 0)
+            ports += [Port(f"{p.nom}{k}", p.type, f"{p.libelle} {k}", detail=True) for k in range(1, n + 1)]
+        return ports
 
     def reglages_par_defaut(self):
         return {r.cle: r.defaut for r in self.reglages}
@@ -232,7 +281,7 @@ class Contexte:
         self.dossier = Path(dossier)
         self.env = env
         self._journal = journal
-        self.sorties = {p.nom: [] for p in type_noeud.sorties}
+        self.sorties = {p.nom: [] for p in type_noeud.sorties_du_noeud(reglages)}
         self.infos = {}
         self.avertissements = []
 

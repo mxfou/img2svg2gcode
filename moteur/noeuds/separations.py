@@ -14,6 +14,9 @@ from moteur.registre import Port, Reglage, TypeNoeud, enregistrer
 # Encres du mode CMJN, dans l'ordre des canaux de `rgb2cmyk`, avec leur
 # couleur d'affichage (celle du rendu)
 ENCRES_CMJN = [(nom, "#%02x%02x%02x" % ip.COULEURS_CMJN[nom]) for nom in ("cyan", "magenta", "yellow", "black")]
+# Sortie de détail de chaque encre (nom du port, libellé)
+PORTS_ENCRES = {"cyan": ("cyan", "cyan"), "magenta": ("magenta", "magenta"),
+                "yellow": ("jaune", "jaune"), "black": ("noir", "noir")}
 
 
 def _reglages_normalisation():
@@ -26,13 +29,14 @@ def _reglages_normalisation():
 
 class SeparationCmjn(TypeNoeud):
     id = "cmjn"
-    version = 2
+    version = 3
     titre = "Séparation CMJN"
     categorie = "Séparation"
     description = ("Sépare l'image en 4 encres (cyan, magenta, jaune, noir), en négatif, puis équilibre "
                    "le contraste de chaque voisinage (fx_normalize_local).")
     entrees = (Port("image", "images", "image"),)
-    sorties = (Port("encres", "images", "encres"),)
+    sorties = (Port("encres", "images", "encres"),
+               *(Port(port, "images", libelle, detail=True) for port, libelle in PORTS_ENCRES.values()))
     reglages = _reglages_normalisation()
     fonctions = (ip.commande_cmjn,)
 
@@ -52,8 +56,9 @@ class SeparationCmjn(TypeNoeud):
             for canal, (nom, hexa) in enumerate(ENCRES_CMJN):
                 fichier = f"{prefixe}{nom}.png"
                 os.replace(ctx.chemin(f"cmjn{k}_{canal:06d}.png"), ctx.chemin(fichier))
-                ctx.ajouter("encres", fichier, f"{prefixe}{nom}",
-                            {**calque["meta"], "encre": {"nom": nom, "hex": hexa}})
+                meta = {**calque["meta"], "encre": {"nom": nom, "hex": hexa}}
+                ctx.ajouter("encres", fichier, f"{prefixe}{nom}", meta)
+                ctx.ajouter(PORTS_ENCRES[nom][0], fichier, f"{prefixe}{nom}", meta)
 
 
 class Niveaux(TypeNoeud):
@@ -121,7 +126,7 @@ class DeformationTramage(TypeNoeud):
 
 class SeparationCouleurs(TypeNoeud):
     id = "separation_couleurs"
-    version = 2
+    version = 3
     titre = "Séparation en couleurs"
     categorie = "Séparation"
     description = ("Découpe l'image en aplats d'une palette de stylos, trouvée automatiquement "
@@ -129,6 +134,8 @@ class SeparationCouleurs(TypeNoeud):
                    "Agrandir l'image donne des hachures plus fines et plus nombreuses.")
     entrees = (Port("image", "images", "image", multiple=False),)
     sorties = (Port("couleurs", "images", "couleurs"),
+               # couleur1, couleur2… : une sortie par couleur de la palette
+               Port("couleur", "images", "couleur", detail=True, repetition=("palette", "nombre")),
                Port("luminosite", "luminosite", "luminosité"),
                Port("aplats", "images", "aplats"))
     reglages = (
@@ -152,11 +159,13 @@ class SeparationCouleurs(TypeNoeud):
                                           r["palette"], r["agrandissement"])
         source = {"agrandissement": resume["agrandissement"], "largeur_source_px": resume["largeur_origine"],
                   "hauteur_source_px": resume["hauteur_origine"]}
-        for couleur in resume["couleurs"]:
+        for rang, couleur in enumerate(resume["couleurs"], 1):
             if "reference" in couleur:  # une couleur sans pixel n'a pas de fichier
-                ctx.ajouter("couleurs", f"{couleur['nom']}.png", couleur["nom"],
-                            {**source, "encre": {"nom": couleur["nom"], "hex": couleur["hex"]},
-                             "reference": couleur["reference"]})
+                meta = {**source, "encre": {"nom": couleur["nom"], "hex": couleur["hex"]},
+                        "reference": couleur["reference"]}
+                ctx.ajouter("couleurs", f"{couleur['nom']}.png", couleur["nom"], meta)
+                if f"couleur{rang}" in ctx.sorties:
+                    ctx.ajouter(f"couleur{rang}", f"{couleur['nom']}.png", couleur["nom"], meta)
         ctx.ajouter("luminosite", ip.FICHIER_LUMINOSITE, "luminosite", source)
         ctx.ajouter("aplats", "aplats.png", "aplats", source)
         ctx.infos["palette"] = resume

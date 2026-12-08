@@ -5,7 +5,7 @@ import { el, notifier } from "./outils.js";
 import { api, envoyerImage, urlVignette } from "./api.js";
 import { tousLesTypes } from "./catalogue.js";
 
-const ORDRE_CATEGORIES = ["Entrées", "Séparation", "Tracé", "Venice", "G'MIC"];
+const ORDRE_CATEGORIES = ["Entrées", "Séparation", "Calques", "Tracé", "Venice", "G'MIC"];
 
 const normaliser = (texte) => texte.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 

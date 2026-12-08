@@ -125,11 +125,17 @@ def valider(toile, strict=True):
             for lien in liens:
                 if not isinstance(lien, dict) or lien.get("noeud") not in propre["noeuds"]:
                     raise ValueError(f"nœud {ident} : flèche depuis un nœud inconnu")
-                source = registre.type_noeud(propre["noeuds"][lien["noeud"]]["type"])
-                sortie = next((p for p in source.sorties if p.nom == lien.get("port")), None)
+                noeud_source = propre["noeuds"][lien["noeud"]]
+                source = registre.type_noeud(noeud_source["type"])
+                sortie = next((p for p in source.sorties_du_noeud(noeud_source["reglages"])
+                               if p.nom == lien.get("port")), None)
                 if sortie is None:
-                    raise ValueError(f"nœud {ident} : sortie inconnue {lien.get('port')!r} "
-                                     f"du nœud {lien['noeud']}")
+                    # une sortie répétée disparaît quand on réduit le nombre de couleurs
+                    message = f"nœud {ident} : sortie inconnue {lien.get('port')!r} du nœud {lien['noeud']}"
+                    if strict:
+                        raise ValueError(message)
+                    avertissements.append(f"{message} : flèche retirée")
+                    continue
                 if sortie.type != port.type:
                     raise ValueError(
                         f"{type_noeud.titre} ({ident}) : l'entrée « {port.libelle} » attend des "

@@ -46,6 +46,8 @@ CONSIGNE_MAX = 4000
 # Rangs de calques : « 1 », « 2, 4-6 »… (rangs de 1 à RANG_MAX)
 MOTIF_RANGS = re.compile(r"^\s*\d+(\s*-\s*\d+)?(\s*,\s*\d+(\s*-\s*\d+)?)*\s*$")
 RANG_MAX = 999
+STYLES_MAX = 100
+EPAISSEUR_STYLE = (0.05, 3.0)  # largeur du trait d'un style (mm)
 
 
 def lire_groupes(texte):
@@ -112,7 +114,9 @@ class Reglage:
     - `rangs` : rangs de calques, « 1 », « 2, 4-6 »… (voir `lire_rangs`) ;
     - `groupes` : groupes de rangs séparés par « ; », « 1, 3 ; 2, 4-5 » (vide : aucun) ;
     - `identifiant` : modèle Venice, format, résolution… (vide : celui par défaut) ;
-    - `consigne` : texte libre envoyé à Venice (jamais à G'MIC), sur plusieurs lignes.
+    - `consigne` : texte libre envoyé à Venice (jamais à G'MIC), sur plusieurs lignes ;
+    - `styles` : par nom de calque reçu, `{"couleur": "#rrggbb", "epaisseur": mm}`
+      (l'un ou l'autre ; vide : ceux par défaut).
     """
     cle: str
     libelle: str
@@ -155,6 +159,32 @@ class Reglage:
         if self.max is not None and valeur > self.max:
             raise self._erreur(f"au plus {self.max:g}")
         return valeur
+
+    def _styles(self, valeur):
+        if not isinstance(valeur, dict) or len(valeur) > STYLES_MAX:
+            raise self._erreur(f"styles de {STYLES_MAX} calques au plus attendus")
+        styles = {}
+        for nom, style in valeur.items():
+            if not isinstance(nom, str) or not MOTIF_NOM_CALQUE.match(nom):
+                raise self._erreur(f"nom de calque invalide : {str(nom)[:40]!r}")
+            if not isinstance(style, dict) or not set(style) <= {"couleur", "epaisseur"}:
+                raise self._erreur(f"{nom} : couleur et largeur attendues")
+            propre = {}
+            if "couleur" in style:
+                couleur = style["couleur"].lower() if isinstance(style["couleur"], str) else None
+                if not couleur or not MOTIF_HEX.match(couleur):
+                    raise self._erreur(f"{nom} : couleur au format #rrggbb attendue")
+                propre["couleur"] = couleur
+            if "epaisseur" in style:
+                epaisseur = style["epaisseur"]
+                if (isinstance(epaisseur, bool) or not isinstance(epaisseur, (int, float))
+                        or not EPAISSEUR_STYLE[0] <= epaisseur <= EPAISSEUR_STYLE[1]):
+                    raise self._erreur(f"{nom} : largeur de {EPAISSEUR_STYLE[0]:g} à "
+                                       f"{EPAISSEUR_STYLE[1]:g} mm attendue")
+                propre["epaisseur"] = float(epaisseur)
+            if propre:
+                styles[nom] = propre
+        return styles
 
     def valider(self, valeur):
         """Valeur contrôlée et normalisée, ou `ValueError` au libellé clair."""
@@ -228,6 +258,8 @@ class Reglage:
                     raise self._erreur(f"le rang {min(vus & set(groupe))} est dans deux groupes")
                 vus |= set(groupe)
             return " ; ".join(", ".join(r.strip().replace(" ", "") for r in m.split(",")) for m in morceaux)
+        if self.type == "styles":
+            return self._styles(valeur)
         if self.type == "rangs":
             if (not isinstance(valeur, str) or len(valeur) > 200 or not MOTIF_RANGS.match(valeur)
                     or not all(1 <= int(n) <= RANG_MAX for n in re.findall(r"\d+", valeur))):

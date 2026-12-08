@@ -1318,12 +1318,14 @@ COULEURS_CMJN = {
 
 
 def rendre_gcode(entrees, chemin_sortie, dpi=150, marge_mm=10, epaisseur_trait_mm=0.5,
-                 fond="white", afficher_deplacements=False):
+                 fond="white", afficher_deplacements=False, epaisseurs=None):
     """
     Rendu de G-code (voir `previsualiser_gcode`) : `entrees` est la liste des
     (nom de la couleur, fichier G-code, couleur RGB). Écrit `<nom>.png` pour
     chaque couleur qui a des traits et `compose.png` dans `chemin_sortie`, et
     retourne la liste des noms rendus (vide s'il n'y a aucun trait).
+    `epaisseurs` donne, par nom, une largeur de trait (mm) autre que
+    `epaisseur_trait_mm`.
     """
     couleurs = [nom for nom, _, _ in entrees]
     couleurs_rgb = {nom: rgb for nom, _, rgb in entrees}
@@ -1361,9 +1363,11 @@ def rendre_gcode(entrees, chemin_sortie, dpi=150, marge_mm=10, epaisseur_trait_m
         taches_rendu = []
         for couleur, (traces, deplacements, _) in donnees_par_couleur.items():
             chemin_out = os.path.join(chemin_sortie, f"{couleur}.png")
+            epaisseur = (epaisseurs or {}).get(couleur)
             taches_rendu.append((couleur, couleurs_rgb[couleur], traces, deplacements,
                                  largeur_px, hauteur_px, xmin, ymin, marge_mm, px_par_mm,
-                                 epaisseur_px, fond, afficher_deplacements, chemin_out))
+                                 epaisseur_px if epaisseur is None else max(1, round(epaisseur * px_par_mm)),
+                                 fond, afficher_deplacements, chemin_out))
         print(f"rendu de {len(taches_rendu)} couleurs")
         facteurs = dict(pool.map(_rendre_couleur_etape8, taches_rendu))
 

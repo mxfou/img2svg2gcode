@@ -737,3 +737,37 @@ def test_recaler(tmp_path, donnees):
     assert (calque["meta"]["largeur_source_px"], calque["meta"]["hauteur_source_px"]) == (400, 300)
     assert not sortie["avertissements"]
     assert abs(Image.open(os.path.join(sortie["dossier"], calque["fichier"])).width - 500) <= 5
+
+
+def test_rendu_couleur_et_largeur_par_gcode(donnees):
+    rendu = registre.type_noeud("rendu")
+    styles = next(r for r in rendu.reglages if r.cle == "styles")
+    assert styles.valider({"image": {"couleur": "#FF0000"}, "autre": {}}) == {"image": {"couleur": "#ff0000"}}
+    for mauvais in ({"image": {"couleur": "rouge"}}, {"image": {"epaisseur": 9}}, {"image": {"gras": True}},
+                    {"x/y": {"epaisseur": 1}}, []):
+        with pytest.raises(ValueError):
+            styles.valider(mauvais)
+    t = toile.nouvelle_toile("essai")
+    t["noeuds"] = {
+        "image": {"type": "image", "reglages": {"image": _image(donnees)}},
+        "seuil": {"type": "seuil", "entrees": {"images": [{"noeud": "image", "port": "image"}]}},
+        "trace": {"type": "autotrace", "entrees": {"images": [{"noeud": "seuil", "port": "images"}]}},
+        "gcode": {"type": "gcode", "entrees": {"traces": [{"noeud": "trace", "port": "traces"}]}},
+        "defaut": {"type": "rendu", "entrees": {"gcode": [{"noeud": "gcode", "port": "gcode"}]}},
+        "rouge": {"type": "rendu", "reglages": {"styles": {"image": {"couleur": "#ff0000", "epaisseur": 1.5}}},
+                  "entrees": {"gcode": [{"noeud": "gcode", "port": "gcode"}]}},
+    }
+    t = toile.valider(t)[0]
+    ident = donnees.creer(t)
+    execution.executer(t, donnees.dossier_toile(ident), donnees.env)
+    etats = execution.etats(t, donnees.dossier_toile(ident), donnees.env)
+    def pixels(noeud):
+        r = etats[noeud]["resultat"]
+        return r, np.asarray(Image.open(os.path.join(r["dossier"], "compose.png")).convert("RGB")).astype(int)
+    _, defaut = pixels("defaut")
+    resultat, rouge = pixels("rouge")
+    encre_defaut = (defaut.sum(axis=2) < 600).sum()
+    rouges = ((rouge[..., 0] > 200) & (rouge[..., 1] < 80) & (rouge[..., 2] < 80)).sum()
+    assert encre_defaut and rouges > 2 * encre_defaut  # trait de 1,5 mm au lieu de 0,5
+    assert not ((rouge.sum(axis=2) < 150)).any()  # plus de noir
+    assert resultat["sorties"]["couches"][0]["meta"]["encre"]["hex"] == "#ff0000"

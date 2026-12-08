@@ -239,6 +239,50 @@ function champPalette(r, valeur, changer, options) {
   return conteneur;
 }
 
+// Couleur et largeur du trait de chaque calque reçu (nœud Rendu) : seules
+// les valeurs changées sont gardées ; ↺ rend celles par défaut.
+function champStyles(valeur, changer, calques, largeurDefaut) {
+  const styles = structuredClone(valeur || {});
+  const envoyer = () => changer(Object.fromEntries(Object.entries(styles).filter(([, s]) => Object.keys(s).length)));
+  const noms = calques ? calques.map((c) => c.nom) : Object.keys(styles);
+  const lignes = noms.map((nom) => {
+    const calque = calques?.find((c) => c.nom === nom);
+    const hexDefaut = calque?.meta?.encre?.hex || "#000000";
+    const style = styles[nom] || {};
+    const couleur = el("input", { type: "color", value: style.couleur || hexDefaut, "aria-label": `couleur de ${nom}` });
+    const largeur = el("input", { type: "number", min: 0.05, max: 3, step: 0.05, value: style.epaisseur ?? "",
+                                  placeholder: largeurDefaut === undefined ? "défaut" : String(largeurDefaut),
+                                  "aria-label": `largeur du trait de ${nom} (mm)` });
+    couleur.addEventListener("change", () => {
+      styles[nom] = { ...styles[nom], couleur: couleur.value.toLowerCase() };
+      envoyer();
+    });
+    largeur.addEventListener("change", () => {
+      const texte = largeur.value.trim();
+      const nombre = Number(texte.replace(",", "."));
+      if (texte && !(nombre >= 0.05 && nombre <= 3)) {
+        largeur.setCustomValidity("de 0,05 à 3 mm");
+        largeur.reportValidity();
+        return;
+      }
+      largeur.setCustomValidity("");
+      styles[nom] = { ...styles[nom] };
+      if (texte) styles[nom].epaisseur = nombre; else delete styles[nom].epaisseur;
+      envoyer();
+    });
+    const defaut = el("button", { class: "lien-discret", title: "couleur et largeur par défaut", onclick: () => {
+      delete styles[nom];
+      couleur.value = hexDefaut;
+      largeur.value = "";
+      envoyer();
+    } }, "↺");
+    return el("div", { class: "style-calque" }, couleur, el("span", { class: "nom" }, nom), largeur,
+      el("small", { class: "discret" }, "mm"), defaut);
+  });
+  return el("div", { class: "champ-styles" }, lignes,
+    calques ? null : el("small", { class: "discret" }, "Calcule les nœuds d'avant pour régler chaque G-code."));
+}
+
 export function controleReglage(r, valeur, changer, options = {}) {
   let controle;
   switch (r.type) {
@@ -278,6 +322,9 @@ export function controleReglage(r, valeur, changer, options = {}) {
       break;
     case "rangs":
       controle = champRangs(valeur, changer, options.calquesEntree);
+      break;
+    case "styles":
+      controle = champStyles(valeur, changer, options.calquesEntree, options.valeurs?.epaisseur_trait_mm);
       break;
     case "groupes":
       controle = champGroupes(valeur, changer, options.calquesEntree);

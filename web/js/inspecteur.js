@@ -79,6 +79,7 @@ function panneauNoeud(ed, id) {
       paletteTrouvee,
       pipette: { source: imageEntree(ed, id, type), ouvrir: (palette) => pipette({ source: imageEntree(ed, id, type), palette }) },
       calquesEntree: calquesEntree(ed, id, type),
+      valeurs: Object.fromEntries(type.reglages.map((x) => [x.cle, valeurReglage(noeud, x)])),
       choixImage: (valeur, changer) => choixImage(valeur, changer),
       reinitialiser: () => { ed.changerReglage(id, r.cle, r.defaut); ed.selectionChangee(); },
     })));
@@ -133,10 +134,17 @@ function imageEntree(ed, id, type) {
 function calquesEntree(ed, id, type) {
   const liens = ed.toile.noeuds[id].entrees?.[type.entrees[0]?.nom] || [];
   const calques = [];
+  const noms = new Set();
   for (const lien of liens) {
     const sortie = ed.etats[lien.noeud]?.resultat?.sorties?.[lien.port];
     if (!sortie) return null;
-    calques.push(...sortie);
+    for (const calque of sortie) {
+      // deux flèches qui apportent le même nom : renommé comme le fait le moteur (image, image_2…)
+      let nom = calque.nom;
+      for (let k = 2; noms.has(nom); k++) nom = `${calque.nom}_${k}`;
+      noms.add(nom);
+      calques.push({ ...calque, nom });
+    }
   }
   return liens.length ? calques : null;
 }

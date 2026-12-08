@@ -252,6 +252,7 @@ class GCode(TypeNoeud):
 
 class Rendu(TypeNoeud):
     id = "rendu"
+    version = 2
     titre = "Rendu du G-code"
     categorie = "Tracé"
     description = ("Dessine ce que tracera la machine : une image par encre et leur superposition, "
@@ -263,6 +264,8 @@ class Rendu(TypeNoeud):
         Reglage("marge_mm", "marge (mm)", "reel", 10.0, 0, 50, 1),
         Reglage("epaisseur_trait_mm", "largeur du trait du stylo (mm)", "reel", 0.5, 0.05, 3, 0.05),
         Reglage("afficher_deplacements", "afficher les déplacements à vide", "booleen", False),
+        Reglage("styles", "couleur et largeur du trait de chaque G-code", "styles", {},
+                aide="vide : la couleur de son encre (noir sans encre) et la largeur ci-dessus"),
     )
     fonctions = (ip.rendre_gcode, ip._analyser_gcode_etape8, ip._rendre_couleur_etape8, ip._parser_gcode,
                  ip._ligne_pointillee)
@@ -272,16 +275,22 @@ class Rendu(TypeNoeud):
 
     def executer(self, ctx):
         r = ctx.reglages
-        entrees, encres = [], {}
+        entrees, encres, epaisseurs = [], {}, {}
         for calque in ctx.entrees["gcode"]:
             nom = encre(calque)
             if nom == "compose" or nom in encres:
                 nom = f"{nom}_{len(encres) + 1}"
-            hexa = (calque["meta"].get("encre") or {}).get("hex") or "#000000"
-            encres[nom] = calque["meta"].get("encre") or {"nom": nom, "hex": hexa}
+            style = r["styles"].get(calque["nom"], {})
+            hexa = style.get("couleur") or (calque["meta"].get("encre") or {}).get("hex") or "#000000"
+            encres[nom] = {**(calque["meta"].get("encre") or {"nom": nom}), "hex": hexa}
+            if "epaisseur" in style:
+                epaisseurs[nom] = style["epaisseur"]
+            if style:
+                largeur = style.get("epaisseur", r["epaisseur_trait_mm"])
+                ctx.journal(f"   {calque['nom']} : {hexa}, trait de {largeur:g} mm")
             entrees.append((nom, calque["chemin"], tuple(int(hexa[i:i + 2], 16) for i in (1, 3, 5))))
         rendus = ip.rendre_gcode(entrees, str(ctx.dossier), r["dpi"], r["marge_mm"], r["epaisseur_trait_mm"],
-                                 "white", r["afficher_deplacements"])
+                                 "white", r["afficher_deplacements"], epaisseurs)
         if not rendus:
             ctx.avertir("aucun trait à dessiner")
             return

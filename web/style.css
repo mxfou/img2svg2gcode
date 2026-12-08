@@ -298,6 +298,10 @@ text.lien-rang { font-size: 11px; fill: var(--discret); font-weight: 700; }
 .reglage > label { color: var(--discret); display: flex; align-items: center; gap: 0.2rem; }
 .reglage.modifie > label { color: var(--attention); }
 .reglage.remplace { opacity: 0.6; }
+.champ-styles { display: flex; flex-direction: column; gap: 0.3rem; }
+.style-calque { display: grid; grid-template-columns: 2.4rem minmax(0, 1fr) 4.6rem auto auto; gap: 0.4rem; align-items: center; }
+.style-calque .nom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.style-calque input[type=color] { width: 2.4rem; height: 2rem; padding: 0.1rem; }
 .reglage.booleen label { color: var(--texte); flex-direction: row; gap: 0.5rem; }
 .controle { display: flex; gap: 0.5rem; align-items: center; }
 .controle input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); }

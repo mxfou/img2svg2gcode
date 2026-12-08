@@ -2,7 +2,7 @@
 // nœud ; texte d'une note ; titre d'un cadre ; flèche ; ou, sans sélection,
 // la toile elle-même (nom, calcul, journal, anciens résultats).
 
-import { el, pastille } from "./outils.js";
+import { el, pastille, texteTaille } from "./outils.js";
 import { urlFichier, urlMiniature, urlVignette } from "./api.js";
 import { typeNoeud, valeurReglage, libelleTypeDonnees, sortiesDuNoeud } from "./catalogue.js";
 import { controleReglage } from "./formulaires.js";
@@ -74,14 +74,14 @@ function panneauNoeud(ed, id) {
     else delete t.noeuds[id].titre;
   }));
   const paletteTrouvee = (etat.resultat?.infos?.palette?.couleurs || []).filter((c) => "reference" in c).map((c) => c.hex);
-  const reglages = type.reglages.map((r) => controleReglage(r, valeurReglage(noeud, r),
+  const reglages = type.reglages.map((r) => griserSiRemplace(noeud, type, r, controleReglage(r, valeurReglage(noeud, r),
     (valeur) => ed.changerReglage(id, r.cle, valeur), {
       paletteTrouvee,
       pipette: { source: imageEntree(ed, id, type), ouvrir: (palette) => pipette({ source: imageEntree(ed, id, type), palette }) },
       calquesEntree: calquesEntree(ed, id, type),
       choixImage: (valeur, changer) => choixImage(valeur, changer),
       reinitialiser: () => { ed.changerReglage(id, r.cle, r.defaut); ed.selectionChangee(); },
-    }));
+    })));
   return el("div", { class: "panneau" }, poignee(ed),
     el("div", { class: "entete-panneau" }, el("h2", {}, type.titre), badgeEtatNoeud(etat, id)),
     el("p", { class: "discret categorie" }, `${type.categorie} · ${id}`),
@@ -102,6 +102,17 @@ function panneauNoeud(ed, id) {
       : reglages.length ? el("section", { class: "section reglages" }, el("h3", {}, "Réglages"), reglages) : null,
     type.entrees.length ? sectionEntrees(ed, id, type) : null,
     resultatsNoeud(ed, id));
+}
+
+// Réglage remplacé par une entrée branchée (la taille du G-code par le nœud
+// Taille du dessin) : grisé, avec l'entrée qui le donne.
+function griserSiRemplace(noeud, type, r, element) {
+  if (!r.remplace_par || !(noeud.entrees?.[r.remplace_par] || []).length) return element;
+  element.classList.add("remplace");
+  element.querySelectorAll("input, select, textarea, button").forEach((c) => { c.disabled = true; });
+  const port = type.entrees.find((p) => p.nom === r.remplace_par);
+  element.append(el("small", { class: "discret" }, `donné par l'entrée « ${port?.libelle || r.remplace_par} »`));
+  return element;
 }
 
 // Image reçue sur la première entrée d'un nœud (pour la pipette) : le
@@ -210,6 +221,10 @@ export function resultatsNoeud(ed, id) {
   for (const sortie of type.sorties.filter((p) => !p.detail)) {
     const calques = r.sorties?.[sortie.nom] || [];
     section.append(el("h4", {}, `${sortie.libelle} `, el("span", { class: "discret" }, `(${calques.length})`)));
+    if (sortie.type === "taille") {
+      section.append(el("p", {}, texteTaille(calques[0]?.meta)));
+      continue;
+    }
     if (sortie.type === "gcode") {
       section.append(el("ul", { class: "telechargements" }, calques.map((c) => el("li", {},
         pastille(c.meta?.encre?.hex),

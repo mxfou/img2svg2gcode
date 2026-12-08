@@ -5,6 +5,7 @@ description = "Toile à nœuds qui transforme des images en G-code pour traceur 
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "contourpy>=1.4.0",
     "gmic>=3.6.3.post1",
     "numpy>=2.4.4",
     "pillow>=12.2.0",

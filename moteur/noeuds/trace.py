@@ -1,5 +1,6 @@
 """Nœuds de tracé : vectorisation (AutoTrace, Potrace), G-code et rendu du G-code."""
 
+import json
 import os
 
 import potrace
@@ -142,19 +143,49 @@ def _preparer_encre(args):
     return True
 
 
-class GCode(TypeNoeud):
-    id = "gcode"
-    titre = "G-code"
-    categorie = "Tracé"
-    description = ("Met les tracés à la taille du dessin, supprime les traits trop courts, ordonne les "
-                   "traits pour réduire les déplacements à vide et écrit un G-code par encre.")
-    entrees = (Port("traces", "traces", "tracés"),)
-    sorties = (Port("gcode", "gcode", "G-code"), Port("traces", "traces", "tracés en mm"))
-    reglages = (
+def reglages_taille(remplace_par=""):
+    """Réglages de la taille du dessin, communs au G-code et au nœud Taille du dessin."""
+    return (
         Reglage("taille_mode", "taille du dessin donnée par", "option", "largeur_mm",
                 choix=(("largeur_mm", "sa largeur (mm)"), ("hauteur_mm", "sa hauteur (mm)"),
-                       ("mm_par_px", "un facteur (mm par pixel de l'image source)"))),
-        Reglage("taille_valeur", "taille du dessin", "reel", 200.0, 0.001, 10000, 0.1),
+                       ("mm_par_px", "un facteur (mm par pixel de l'image source)")),
+                remplace_par=remplace_par),
+        Reglage("taille_valeur", "taille du dessin", "reel", 200.0, 0.001, 10000, 0.1, remplace_par=remplace_par),
+    )
+
+
+class TailleDessin(TypeNoeud):
+    id = "taille_dessin"
+    titre = "Taille du dessin"
+    categorie = "Tracé"
+    description = ("Donne la taille du dessin à plusieurs nœuds à la fois : brancher sa sortie sur le G-code "
+                   "(elle remplace alors ses réglages de taille) et sur le Remplissage (qui en tire ses "
+                   "espacements en mm).")
+    entrees = ()
+    sorties = (Port("taille", "taille", "taille"),)
+    reglages = reglages_taille()
+    fonctions = (reglages_taille,)
+
+    def executer(self, ctx):
+        taille = {"taille_mode": ctx.reglages["taille_mode"], "taille_valeur": ctx.reglages["taille_valeur"]}
+        with open(ctx.chemin("taille.json"), "w", encoding="utf-8") as f:
+            json.dump(taille, f)
+        ctx.ajouter("taille", "taille.json", "taille", taille)
+
+
+class GCode(TypeNoeud):
+    id = "gcode"
+    version = 2
+    titre = "G-code"
+    categorie = "Tracé"
+    description = ("Met les tracés à la taille du dessin (ses réglages, ou l'entrée taille si elle est "
+                   "branchée), supprime les traits trop courts, ordonne les "
+                   "traits pour réduire les déplacements à vide et écrit un G-code par encre.")
+    entrees = (Port("traces", "traces", "tracés"),
+               Port("taille", "taille", "taille du dessin", multiple=False, optionnel=True))
+    sorties = (Port("gcode", "gcode", "G-code"), Port("traces", "traces", "tracés en mm"))
+    reglages = (
+        *reglages_taille(remplace_par="taille"),
         Reglage("nettoyage", "longueur min des traits (mm)", "reel", 1.0, 0, 50, 0.1),
         Reglage("approximation", "longueur des segments d'approximation des courbes (mm)", "reel", 0.5,
                 0.01, 2, 0.01),
@@ -162,8 +193,8 @@ class GCode(TypeNoeud):
         Reglage("hauteur_ecriture", "hauteur d'écriture (mm)", "reel", -4.0, -10, 0, 0.1),
         Reglage("inverser_y", "inverser l'axe Y (origine en bas à gauche, convention CNC)", "booleen", False),
     )
-    fonctions = (_preparer_encre, ip.optimiser_traces, ip._construire_arbre, ip._ecrire_svg_segments,
-                 ip.lignes_gcode, ip._nombre_gcode)
+    fonctions = (reglages_taille, _preparer_encre, ip.optimiser_traces, ip._construire_arbre,
+                 ip._ecrire_svg_segments, ip.lignes_gcode, ip._nombre_gcode)
 
     def empreinte_extra(self, reglages, env):
         return versions("svgpathtools", "scipy", "numpy")
@@ -197,7 +228,10 @@ class GCode(TypeNoeud):
         if not calques:
             ctx.avertir("aucun tracé reçu")
             return
-        facteur = self.facteur(r, calques[0])
+        taille = ctx.entrees.get("taille") or []
+        if taille:
+            ctx.journal(f"taille du dessin reçue du nœud {taille[0]['source']}")
+        facteur = self.facteur(taille[0]["meta"] if taille else r, calques[0])
         groupes = {}
         for calque in calques:  # un G-code par encre, ses calques dans l'ordre reçu
             groupes.setdefault(encre(calque), []).append(calque)
@@ -256,5 +290,5 @@ class Rendu(TypeNoeud):
             ctx.ajouter("couches", f"{nom}.png", nom, {"encre": encres[nom]})
 
 
-for _type in (Vectorisation, Contours, GCode, Rendu):
+for _type in (Vectorisation, Contours, TailleDessin, GCode, Rendu):
     enregistrer(_type())

@@ -537,3 +537,114 @@ def test_contours_potrace(tmp_path, donnees):
     assert etats["gcode"]["etat"] == "a_jour"
     [gcode] = etats["gcode"]["resultat"]["sorties"]["gcode"]
     assert "G1" in open(os.path.join(etats["gcode"]["resultat"]["dossier"], gcode["fichier"])).read()
+
+
+def _svg_zones(chemin, largeur, hauteur, rectangles):
+    """SVG de zones fermées (rectangles x0, y0, x1, y1), comme ceux de Potrace."""
+    d = "".join(f"M{a} {b}L{c} {b}L{c} {e}L{a} {e}Z" for a, b, c, e in rectangles)
+    chemin.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{largeur}" height="{hauteur}">'
+                      f'<path style="fill:#000000; fill-rule:evenodd;" d="{d}"/></svg>')
+
+
+def _segments_svg(chemin):
+    import svgpathtools
+    chemins, _ = svgpathtools.svg2paths(str(chemin))
+    return [s for c in chemins for s in c]
+
+
+def test_droites_et_masque_des_zones(tmp_path):
+    from moteur.noeuds import remplissage as rp
+    _svg_zones(tmp_path / "z.svg", 60, 40, [(10, 5, 30, 20), (15, 9, 22, 14)])  # un rectangle troué
+    largeur, hauteur, aretes, polygones = rp.lire_zones(tmp_path / "z.svg", 0.5)
+    assert (largeur, hauteur, len(polygones)) == (60, 40, 2)
+    masque = rp.masque_zones(aretes, largeur, hauteur)
+    assert masque.sum() == 20 * 15 - 7 * 5 and masque[5, 10] and not masque[4, 10] and not masque[10, 16]
+    lignes = rp.droites(aretes, 0, 2.0)  # horizontales en y = 6, 8… : coupées par le trou de 10 à 12
+    assert {tuple(l) for l in lignes if l[1] == 10} == {(10, 10, 15, 10), (22, 10, 30, 10)}
+    assert {tuple(l) for l in lignes if l[1] == 18} == {(10, 18, 30, 18)}
+    verticales = rp.droites(aretes, 90, 5.0)
+    assert len(verticales) and np.allclose(np.abs(verticales[:, 0] - verticales[:, 2]), 0, atol=1e-9)
+    # parties gardées : x < 20 seulement
+    gauche = rp.garder_parties(lignes, lambda x, y: x < 20, 0.25)
+    assert gauche[:, 2].max() <= 20 and np.isclose(gauche[:, 0].min(), 10)
+    assert [rp.van_der_corput(k) for k in range(4)] == [0, 0.5, 0.25, 0.75]
+
+
+def test_remplir_par_zone_paliers_courbes(tmp_path):
+    from moteur.noeuds.remplissage import Remplissage, remplir
+    reglages = {r.cle: r.defaut for r in Remplissage.reglages}
+    r = {**reglages, "motif": "lignes", "densite": "zone", "orientation": 0.0, "espacement_noir": 2.0,
+         "espacement_clair": 6.0, "clair": 90.0, "contour": False}
+    _svg_zones(tmp_path / "deux.svg", 100, 40, [(0, 0, 40, 40), (60, 0, 100, 40)])
+    lumiere = np.zeros((40, 100), dtype=np.uint8)
+    lumiere[:, 50:] = 128  # zone de droite à 50 % : plus espacée
+    Image.fromarray(lumiere, "L").save(tmp_path / "lumiere.png")
+    # 1 mm par unité : espacements en mm = en unités du SVG
+    resume = remplir((str(tmp_path / "deux.svg"), str(tmp_path / "lumiere.png"), str(tmp_path / "a.svg"), 1.0, r))
+    assert resume["zones"] == 2 and not resume["avertissements"]
+    segments = _segments_svg(tmp_path / "a.svg")
+    gauche = [s for s in segments if s.start.real < 50]
+    droite = [s for s in segments if s.start.real > 50]
+    assert len(gauche) == 20 and len(droite) == 10  # pas de 2 mm et de 4,3 mm
+    assert {(s.start.real, s.end.real) for s in gauche} == {(0, 40)}
+    # trop clair : rien ; sans image : tout au pas du noir
+    remplir((str(tmp_path / "deux.svg"), str(tmp_path / "lumiere.png"), str(tmp_path / "b.svg"), 1.0,
+             {**r, "clair": 40.0}))
+    assert all(s.start.real < 50 for s in _segments_svg(tmp_path / "b.svg"))
+    remplir((str(tmp_path / "deux.svg"), None, str(tmp_path / "c.svg"), 1.0, r))
+    assert len(_segments_svg(tmp_path / "c.svg")) == 40
+    # hachures : deux directions ; contour : quatre côtés par zone, en morceaux d'au moins 1 mm
+    remplir((str(tmp_path / "deux.svg"), None, str(tmp_path / "d.svg"), 1.0,
+             {**r, "motif": "hachures", "contour": True}))
+    segments = _segments_svg(tmp_path / "d.svg")
+    assert len([s for s in segments if abs(s.start.imag - s.end.imag) < 1e-9]) >= 40
+    assert len([s for s in segments if abs(s.start.real - s.end.real) < 1e-9]) >= 40
+    assert min(s.length() for s in segments) >= 1.0
+
+    # paliers sur un dégradé : la 2e série (seuil 50 %) s'arrête au milieu
+    _svg_zones(tmp_path / "une.svg", 100, 40, [(0, 0, 100, 40)])
+    degrade = np.tile(np.linspace(0, 255, 100).astype(np.uint8), (40, 1))
+    Image.fromarray(degrade, "L").save(tmp_path / "degrade.png")
+    remplir((str(tmp_path / "une.svg"), str(tmp_path / "degrade.png"), str(tmp_path / "p.svg"), 1.0,
+             {**r, "densite": "paliers", "paliers": 2, "espacement_clair": 4.0, "clair": 100.0}))
+    segments = _segments_svg(tmp_path / "p.svg")
+    premiere = [s for s in segments if s.start.imag % 4 == 0]
+    seconde = [s for s in segments if s.start.imag % 4 == 2]
+    assert len(premiere) == 10 and len(seconde) == 10
+    assert all(abs(max(s.start.real, s.end.real) - 50) <= 1.5 for s in seconde)
+
+    # courbes de niveau tous les 25 % : trois verticales vers x = 25, 50 et 75
+    resume = remplir((str(tmp_path / "une.svg"), str(tmp_path / "degrade.png"), str(tmp_path / "n.svg"), 1.0,
+                      {**r, "motif": "courbes", "ecart": 25.0, "clair": 100.0, "lissage": 0.0}))
+    xs = sorted({round(s.start.real) for s in _segments_svg(tmp_path / "n.svg")})
+    assert len(xs) == 3 and all(abs(x - attendu) <= 1.5 for x, attendu in zip(xs, (25, 50, 75)))
+    resume = remplir((str(tmp_path / "une.svg"), None, str(tmp_path / "v.svg"), 1.0, {**r, "motif": "courbes"}))
+    assert resume["avertissements"] and "<path" not in (tmp_path / "v.svg").read_text()
+
+
+def test_taille_du_dessin_et_remplissage_dans_une_toile(donnees):
+    t = toile.nouvelle_toile("essai")
+    t["noeuds"] = {
+        "image": {"type": "image", "reglages": {"image": _image(donnees)}},
+        "seuil": {"type": "seuil", "entrees": {"images": [{"noeud": "image", "port": "image"}]}},
+        "potrace": {"type": "potrace", "entrees": {"images": [{"noeud": "seuil", "port": "images"}]}},
+        "taille": {"type": "taille_dessin", "reglages": {"taille_valeur": 120}},
+        "remplissage": {"type": "remplissage", "reglages": {"espacement_noir": 2},
+                        "entrees": {"zones": [{"noeud": "potrace", "port": "traces"}],
+                                    "luminosite": [{"noeud": "image", "port": "image"}],
+                                    "taille": [{"noeud": "taille", "port": "taille"}]}},
+        "gcode": {"type": "gcode", "reglages": {"taille_valeur": 50},
+                  "entrees": {"traces": [{"noeud": "remplissage", "port": "traces"}],
+                              "taille": [{"noeud": "taille", "port": "taille"}]}},
+    }
+    t = toile.valider(t)[0]
+    ident = donnees.creer(t)
+    execution.executer(t, donnees.dossier_toile(ident), donnees.env)
+    etats = execution.etats(t, donnees.dossier_toile(ident), donnees.env)
+    assert all(e["etat"] == "a_jour" for e in etats.values()), etats
+    assert etats["gcode"]["resultat"]["infos"]["facteur_mm"] == 120 / 60  # l'entrée remplace les 50 mm
+    # sans taille branchée, le Remplissage est incomplet et le G-code garde ses réglages
+    del t["noeuds"]["remplissage"]["entrees"]["taille"]
+    del t["noeuds"]["gcode"]["entrees"]["taille"]
+    etats = execution.etats(t, donnees.dossier_toile(ident), donnees.env)
+    assert etats["remplissage"]["etat"] == "incomplet"

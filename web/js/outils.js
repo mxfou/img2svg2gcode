@@ -78,6 +78,14 @@ export function dialogue(titre, contenu, boutons = [{ libelle: "OK", valeur: tru
 }
 
 // Fond de couleur d'une encre ("#rrggbb") lisible pour une pastille
+// Taille du dessin (sortie du nœud Taille du dessin), en texte
+export function texteTaille(meta) {
+  if (!meta) return "";
+  const valeur = String(meta.taille_valeur).replace(".", ",");
+  return { largeur_mm: `${valeur} mm de large`, hauteur_mm: `${valeur} mm de haut`,
+           mm_par_px: `${valeur} mm par pixel` }[meta.taille_mode] || "";
+}
+
 export function pastille(hex) {
   return el("span", { class: "pastille", style: { background: hex || "transparent" } });
 }

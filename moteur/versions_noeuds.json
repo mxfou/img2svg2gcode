@@ -24,8 +24,8 @@
   "code": "d605ee8332206ce8"
  },
  "gcode": {
-  "version": 1,
-  "code": "968db21bd02ff5a0"
+  "version": 2,
+  "code": "ea13ea416cda255b"
  },
  "gmic:*": {
   "version": 2,
@@ -51,6 +51,10 @@
   "version": 1,
   "code": "9ea6f611ac74b6b0"
  },
+ "remplissage": {
+  "version": 1,
+  "code": "8539cb242dccc1bd"
+ },
  "rendu": {
   "version": 1,
   "code": "aa0a1d2282427792"
@@ -62,6 +66,10 @@
  "seuil": {
   "version": 1,
   "code": "2872d69e52335306"
+ },
+ "taille_dessin": {
+  "version": 1,
+  "code": "759db9780396a9ee"
  },
  "venice_agrandir": {
   "version": 1,

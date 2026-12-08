@@ -15,7 +15,9 @@ métadonnées connues :
 - `reference` : luminosité de référence d'une couleur (séparation en couleurs) ;
 - `largeur_source_px`, `hauteur_source_px` : taille de l'image de départ ;
 - `agrandissement` : agrandissement appliqué à l'image (séparation en
-  couleurs, nœud Agrandir), qui règle les distances de la normalisation.
+  couleurs, nœud Agrandir), qui règle les distances de la normalisation ;
+- `taille_mode`, `taille_valeur` : taille du dessin (sortie du nœud Taille
+  du dessin), comme les réglages du G-code.
 """
 
 import math
@@ -29,6 +31,7 @@ TYPES_DONNEES = {
     "luminosite": "luminosité (PNG 16 bits)",
     "traces": "tracés (SVG)",
     "gcode": "G-code",
+    "taille": "taille du dessin",
 }
 MOTIF_NOM_CALQUE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MOTIF_HEX = re.compile(r"^#[0-9a-f]{6}$")
@@ -121,10 +124,12 @@ class Reglage:
     choix: tuple = ()
     aide: str = ""
     alpha: bool = False
+    # entrée qui, branchée, remplace ce réglage (il est alors grisé dans la page)
+    remplace_par: str = ""
 
     def en_json(self):
         donnees = {"cle": self.cle, "libelle": self.libelle, "type": self.type, "defaut": self.defaut}
-        for nom in ("min", "max", "pas", "aide"):
+        for nom in ("min", "max", "pas", "aide", "remplace_par"):
             if getattr(self, nom) not in (None, ""):
                 donnees[nom] = getattr(self, nom)
         if self.choix:

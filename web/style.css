@@ -20,6 +20,7 @@
   --type-luminosite: #9b51e0;
   --type-traces: #e8833a;
   --type-gcode: #27ae60;
+  --type-taille: #13a3a3;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -42,6 +43,7 @@
     --type-luminosite: #b98af0;
     --type-traces: #f0a060;
     --type-gcode: #4cc983;
+    --type-taille: #3cc8c8;
   }
 }
 
@@ -239,6 +241,7 @@ svg.liens { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 .type-luminosite { --type: var(--type-luminosite); }
 .type-traces { --type: var(--type-traces); }
 .type-gcode { --type: var(--type-gcode); }
+.type-taille { --type: var(--type-taille); }
 .port:hover .connecteur { transform: scale(1.35); }
 .plan.connexion-en-cours .port:not(.compatible):not(.source) { opacity: 0.35; }
 .port.compatible .connecteur { transform: scale(1.5); box-shadow: 0 0 0 4px color-mix(in srgb, var(--type) 35%, transparent); }
@@ -294,6 +297,7 @@ text.lien-rang { font-size: 11px; fill: var(--discret); font-weight: 700; }
 .reglage { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.86rem; }
 .reglage > label { color: var(--discret); display: flex; align-items: center; gap: 0.2rem; }
 .reglage.modifie > label { color: var(--attention); }
+.reglage.remplace { opacity: 0.6; }
 .reglage.booleen label { color: var(--texte); flex-direction: row; gap: 0.5rem; }
 .controle { display: flex; gap: 0.5rem; align-items: center; }
 .controle input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); }

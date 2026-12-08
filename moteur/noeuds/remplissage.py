@@ -1,6 +1,6 @@
-"""Nœud Remplissage : des lignes, des hachures ou des courbes de niveau dans
-les zones fermées d'un tracé (les contours de Potrace), plus ou moins serrées
-selon la luminosité d'une image.
+"""Nœud Remplissage : des lignes, des hachures, des courbes de niveau ou des
+lignes de pente dans les zones fermées d'un tracé (les contours de Potrace),
+plus ou moins serrées selon la luminosité d'une image.
 
 Tout se calcule dans les unités du SVG des zones (les pixels de l'image
 vectorisée) ; l'entrée « taille du dessin » donne les millimètres par unité,
@@ -13,10 +13,13 @@ exactement comme le G-code, pour régler les espacements en mm.
   le long des droites (paliers) ou en moyenne par zone.
 - Les courbes de niveau sont celles de la luminosité lissée, à l'intérieur
   des zones (contourpy).
+- Les lignes de pente leur sont perpendiculaires : elles suivent la direction
+  du gradient de la luminosité, régulièrement espacées (Jobard et Lefer),
+  d'autant plus serrées que l'image est sombre.
 
 Le G-code ignore tout segment plus court que son « nettoyage » (1 mm par
-défaut) : les courbes de niveau et les contours sont donc écrits en morceaux
-droits d'un peu plus de 1 mm.
+défaut) : les courbes de niveau, les lignes de pente et les contours sont
+donc écrits en morceaux droits d'au moins 1,05 mm.
 """
 
 import math
@@ -187,15 +190,147 @@ def van_der_corput(rang):
 
 
 def morceaux(points, longueur):
-    """Polyligne redécoupée en morceaux droits d'au moins `longueur` (sauf si
-    elle est plus courte), aux points espacés régulièrement le long d'elle."""
-    distances = np.r_[0, np.cumsum(np.hypot(*np.diff(points, axis=0).T))]
-    total = distances[-1]
-    if total <= 1e-9:
+    """Polyligne réduite à des morceaux droits d'au moins `longueur` : on
+    garde, le long d'elle, chaque point à au moins `longueur` du précédent
+    gardé, et le dernier point remplace le dernier gardé s'il en est trop
+    près. Une polyligne qui tient tout entière dans `longueur` donne un seul
+    morceau ; None si elle n'a pas de longueur."""
+    gardes = [0]
+    x0, y0 = points[0]
+    carre = longueur * longueur
+    for i in range(1, len(points)):
+        x, y = points[i]
+        if (x - x0) ** 2 + (y - y0) ** 2 >= carre:
+            gardes.append(i)
+            x0, y0 = x, y
+    dernier = len(points) - 1
+    if gardes[-1] != dernier:
+        if len(gardes) > 1:
+            gardes[-1] = dernier
+        else:
+            gardes.append(dernier)
+    resultat = points[gardes]
+    if len(resultat) < 2 or not np.hypot(*np.diff(resultat, axis=0).T).sum() > 1e-9:
         return None
-    n = max(1, int(total // longueur))
-    cibles = np.linspace(0, total, n + 1)
-    return np.column_stack([np.interp(cibles, distances, points[:, 0]), np.interp(cibles, distances, points[:, 1])])
+    return resultat
+
+
+def orientation_pente(lumiere, masque, sigma, angle_repli, force_min):
+    """Direction (cos, sin) de la pente de la luminosité en chaque pixel, sans
+    sens : l'angle doublé du gradient, lissé dans les zones (tenseur de
+    structure). Là où la luminosité varie peu (gradient sous `force_min`,
+    en luminosité par unité) ou dans tous les sens, la direction se raccorde
+    à `angle_repli`."""
+    lisse = lisser(lumiere, masque, sigma)
+    gy, gx = np.gradient(lisse)
+    sx = lisser(gx * gx - gy * gy, masque, sigma)
+    sy = lisser(2 * gx * gy, masque, sigma)
+    repli = force_min ** 2
+    a = math.radians(angle_repli)
+    phi = 0.5 * np.arctan2(sy + repli * math.sin(2 * a), sx + repli * math.cos(2 * a))
+    return np.cos(phi), np.sin(phi)
+
+
+def lignes_de_pente(masque, ecarts, cx, cy, pas, longueur_min):
+    """Lignes qui suivent le champ de directions (cx, cy), espacées de
+    `ecarts` (unités, par pixel ; infini : pas de ligne), à la façon de
+    Jobard et Lefer : chaque ligne part d'une graine (les plus sombres
+    d'abord, puis à un écart de part et d'autre des lignes déjà tracées) et
+    s'arrête au bord des zones, dans le clair ou à moins d'un demi-écart
+    d'une autre ligne (ou d'elle-même, plus loin le long d'elle)."""
+    h, l = masque.shape
+    fini = np.isfinite(ecarts) & masque
+    if not fini.any():
+        return []
+    cellule = float(ecarts[fini].min())
+    grille = {}
+    lignes = []
+    pas_max = int(8 * (l + h) / pas)
+
+    def ecart(x, y):
+        if not (0 <= x < l and 0 <= y < h):
+            return math.inf
+        j, i = int(x), int(y)
+        return ecarts[i, j] if masque[i, j] else math.inf
+
+    def proche(x, y, d, ligne, rang):
+        r = int(math.ceil(d / cellule))
+        ci, cj = int(x / cellule), int(y / cellule)
+        voisinage = 2 * d / pas  # sur sa propre ligne, on ignore les points voisins
+        for a in range(ci - r, ci + r + 1):
+            for b in range(cj - r, cj + r + 1):
+                for px, py, li, ri in grille.get((a, b), ()):
+                    if li == ligne and abs(ri - rang) < voisinage:
+                        continue
+                    if (px - x) ** 2 + (py - y) ** 2 < d * d:
+                        return True
+        return False
+
+    def poser(x, y, ligne, rang, cellules):
+        cle = (int(x / cellule), int(y / cellule))
+        grille.setdefault(cle, []).append((x, y, ligne, rang))
+        cellules.append(cle)
+
+    def suivre(x, y, sens, ligne, cellules):
+        points = []
+        dx, dy = cx[int(y), int(x)] * sens, cy[int(y), int(x)] * sens
+        for rang in range(1, pas_max):
+            ex, ey = cx[int(y), int(x)], cy[int(y), int(x)]
+            if ex * dx + ey * dy < 0:
+                ex, ey = -ex, -ey
+            mx, my = x + ex * pas / 2, y + ey * pas / 2  # Runge-Kutta d'ordre 2
+            if not math.isfinite(ecart(mx, my)):
+                break
+            fx, fy = cx[int(my), int(mx)], cy[int(my), int(mx)]
+            if fx * ex + fy * ey < 0:
+                fx, fy = -fx, -fy
+            nx, ny = x + fx * pas, y + fy * pas
+            d = ecart(nx, ny)
+            if not math.isfinite(d) or proche(nx, ny, d / 2, ligne, rang * sens):
+                break
+            x, y, dx, dy = nx, ny, fx, fy
+            points.append((x, y))
+            poser(x, y, ligne, rang * sens, cellules)
+        return points
+
+    def tracer(x, y):
+        d = ecart(x, y)
+        if not math.isfinite(d) or proche(x, y, d, -1, 0):
+            return None
+        ligne, cellules = len(lignes), []
+        poser(x, y, ligne, 0, cellules)
+        avant = suivre(x, y, 1, ligne, cellules)
+        arriere = suivre(x, y, -1, ligne, cellules)
+        points = np.array(arriere[::-1] + [(x, y)] + avant)
+        if (len(points) - 1) * pas < longueur_min:
+            for cle in cellules:  # trop courte : retirée
+                grille[cle] = [p for p in grille[cle] if p[2] != ligne]
+            return None
+        lignes.append(points)
+        return points
+
+    pas_graines = max(1, int(round(float(np.median(ecarts[fini])))))
+    ys, xs = np.nonzero(fini[::pas_graines, ::pas_graines])
+    graines = sorted(zip(xs * pas_graines + 0.5, ys * pas_graines + 0.5),
+                     key=lambda p: ecarts[int(p[1]), int(p[0])])
+    file, k = [], 0
+    while True:
+        if file:
+            x, y = file.pop()
+        elif k < len(graines):
+            x, y = graines[k]
+            k += 1
+        else:
+            break
+        points = tracer(x, y)
+        if points is None:
+            continue
+        for px, py in points[::4]:  # graines voisines, à un écart de part et d'autre
+            d = ecart(px, py)
+            if math.isfinite(d):
+                ex, ey = cx[int(py), int(px)], cy[int(py), int(px)]
+                file += [(px - ey * d, py + ex * d), (px + ey * d, py - ex * d)]
+    return lignes
 
 
 def _nombre(x):
@@ -227,7 +362,8 @@ def remplir(args):
         return np.clip(np.floor(y).astype(np.int64), 0, h - 1), np.clip(np.floor(x).astype(np.int64), 0, l - 1)
 
     mm = 1.0 / facteur  # unités du SVG par mm
-    if lumiere is not None and r["lissage"] > 0 and (r["motif"] == "courbes" or r["densite"] == "paliers"):
+    brute = lumiere
+    if lumiere is not None and r["lissage"] > 0 and (r["motif"] in ("courbes", "pente") or r["densite"] == "paliers"):
         lumiere = lisser(lumiere, masque, r["lissage"] * mm)
     clair = r["clair"] / 100.0
     segments, polylignes = [], []
@@ -239,6 +375,16 @@ def remplir(args):
             for niveau in np.arange(r["ecart"], r["clair"], r["ecart"]) / 100.0:
                 for ligne in generateur.lines(niveau):
                     polylignes.append(ligne + 0.5)  # centres des pixels
+    elif r["motif"] == "pente":
+        if lumiere is None:
+            avertissements.append("lignes de pente : brancher une image sur l'entrée luminosité")
+        elif nombre_zones:
+            # pas de direction là où la luminosité varie de moins de 0,5 % par mm
+            cx, cy = orientation_pente(brute, masque, r["lissage_direction"] * mm, r["orientation"], 0.005 * facteur)
+            noir, ecart_clair = r["espacement_noir"] * mm, r["espacement_clair"] * mm
+            ecarts = np.where(lumiere < clair, noir + (ecart_clair - noir) * lumiere / clair, np.inf)
+            polylignes += [p + 0.5 for p in  # centres des pixels
+                           lignes_de_pente(masque, ecarts, cx, cy, max(0.5, 0.15 * mm), 2 * mm)]
     else:
         directions = (r["orientation"], r["orientation"] + r["angle"]) if r["motif"] == "hachures" \
             else (r["orientation"],)
@@ -287,13 +433,14 @@ class Remplissage(TypeNoeud):
     titre = "Remplissage"
     categorie = "Tracé"
     description = ("Remplit les zones fermées d'un tracé (la sortie de « Contours (Potrace) ») de lignes, de "
-                   "hachures ou de courbes de niveau. Avec une image sur l'entrée luminosité (la photo "
+                   "hachures, de courbes de niveau ou de lignes de pente (perpendiculaires aux courbes de "
+                   "niveau, elles suivent les volumes). Avec une image sur l'entrée luminosité (la photo "
                    "d'origine, la carte d'une couleur…), le remplissage est plus serré là où elle est sombre : "
                    "par zone (un espacement par zone, d'après sa luminosité moyenne) ou par paliers (chaque "
                    "palier plus sombre ajoute des lignes entre les précédentes, ou une direction de hachures). "
                    "Sans image, tout est rempli à l'espacement du noir. La taille du dessin, la même que celle "
                    "du G-code, donne les espacements en mm. Les courbes et contours sont faits de morceaux "
-                   "d'un peu plus de 1 mm : garder le nettoyage du G-code à 1 mm ou moins.")
+                   "d'au moins 1,05 mm : garder le nettoyage du G-code à 1 mm ou moins.")
     entrees = (Port("zones", "traces", "zones (contours)"),
                Port("luminosite", "images", "luminosité", optionnel=True),
                Port("taille", "taille", "taille du dessin", multiple=False))
@@ -301,16 +448,21 @@ class Remplissage(TypeNoeud):
     reglages = (
         Reglage("motif", "remplissage", "option", "lignes", choix=(
             ("lignes", "lignes parallèles"), ("hachures", "hachures (deux directions)"),
-            ("courbes", "courbes de niveau de la luminosité"))),
+            ("courbes", "courbes de niveau de la luminosité"),
+            ("pente", "lignes de pente (perpendiculaires aux courbes de niveau)"))),
         Reglage("densite", "densité des lignes et hachures", "option", "zone", choix=(
             ("zone", "par zone : d'après la luminosité moyenne de la zone"),
             ("paliers", "par paliers : d'après la luminosité de chaque point"))),
-        Reglage("orientation", "orientation (°)", "reel", 45.0, 0, 180, 5, aide="0 : horizontales ; 90 : verticales"),
+        Reglage("orientation", "orientation (°)", "reel", 45.0, 0, 180, 5,
+                aide="0 : horizontales ; 90 : verticales ; lignes de pente : leur direction là où la "
+                     "luminosité ne varie presque pas"),
         Reglage("angle", "angle entre les deux directions des hachures (°)", "reel", 90.0, 10, 90, 5),
         Reglage("espacement_noir", "espacement pour le noir (mm)", "reel", 0.6, 0.1, 20, 0.05,
-                aide="par zone : le plus serré ; sans image de luminosité, celui de toutes les zones"),
+                aide="par zone et lignes de pente : le plus serré ; sans image de luminosité, celui de "
+                     "toutes les zones"),
         Reglage("espacement_clair", "espacement pour le clair (mm)", "reel", 3.0, 0.1, 50, 0.1,
-                aide="par zone : le plus large ; par paliers : celui des lignes de chaque palier"),
+                aide="par zone et lignes de pente : le plus large ; par paliers : celui des lignes de chaque "
+                     "palier"),
         Reglage("paliers", "nombre de paliers", "entier", 4, 1, 8, 1,
                 aide="par paliers : avec des lignes, 4 paliers donnent un espacement 4 fois plus serré dans "
                      "le plus sombre ; avec des hachures, les paliers ajoutent l'autre direction puis resserrent"),
@@ -318,12 +470,15 @@ class Remplissage(TypeNoeud):
                 aide="les zones ou parties plus claires restent vides"),
         Reglage("ecart", "écart de luminosité entre deux courbes de niveau (%)", "reel", 10.0, 1, 50, 1),
         Reglage("lissage", "lissage de la luminosité (mm)", "reel", 1.0, 0, 20, 0.1,
-                aide="courbes de niveau et paliers : adoucit les courbes et les bords des paliers, sans "
-                     "garder le grain de l'image"),
+                aide="courbes de niveau, lignes de pente et paliers : adoucit les courbes, la densité et les "
+                     "bords des paliers, sans garder le grain de l'image"),
+        Reglage("lissage_direction", "lissage de la direction des lignes de pente (mm)", "reel", 2.0, 0.2, 20, 0.1,
+                aide="plus fort : les lignes coulent calmement ; plus faible : elles suivent les détails, avec "
+                     "des tourbillons"),
         Reglage("contour", "tracer aussi le contour des zones", "booleen", True),
     )
     fonctions = (lire_zones, _aplatir, droites, garder_parties, masque_zones, lire_luminosite, lisser,
-                 van_der_corput, morceaux, _nombre, _chemin_svg, remplir)
+                 van_der_corput, morceaux, orientation_pente, lignes_de_pente, _nombre, _chemin_svg, remplir)
 
     def empreinte_extra(self, reglages, env):
         return versions("contourpy", "svgpathtools", "scipy", "numpy", "pillow")

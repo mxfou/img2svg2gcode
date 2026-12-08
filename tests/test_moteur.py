@@ -648,3 +648,35 @@ def test_taille_du_dessin_et_remplissage_dans_une_toile(donnees):
     del t["noeuds"]["gcode"]["entrees"]["taille"]
     etats = execution.etats(t, donnees.dossier_toile(ident), donnees.env)
     assert etats["remplissage"]["etat"] == "incomplet"
+
+
+def test_lignes_de_pente(tmp_path):
+    from moteur.noeuds.remplissage import Remplissage, remplir
+    r = {**{x.cle: x.defaut for x in Remplissage.reglages}, "motif": "pente", "espacement_noir": 2.0,
+         "espacement_clair": 6.0, "clair": 90.0, "contour": False, "lissage": 0.0, "lissage_direction": 1.0}
+    _svg_zones(tmp_path / "carre.svg", 100, 100, [(0, 0, 100, 100)])
+    # sombre au centre : les courbes de niveau sont des cercles, les lignes de pente des rayons
+    yy, xx = np.mgrid[:100, :100] + 0.5
+    rayon = np.hypot(xx - 50, yy - 50)
+    Image.fromarray((np.clip(rayon / 75, 0, 1) * 255).astype(np.uint8), "L").save(tmp_path / "creux.png")
+    resume = remplir((str(tmp_path / "carre.svg"), str(tmp_path / "creux.png"), str(tmp_path / "p.svg"), 1.0, r))
+    assert not resume["avertissements"]
+    segments = [s for s in _segments_svg(tmp_path / "p.svg") if s.length() > 0]
+    assert len(segments) > 50
+    def cos_radial(s):
+        milieu, direction = (s.start + s.end) / 2 - complex(50, 50), s.end - s.start
+        return abs((milieu.conjugate() * direction).real) / (abs(milieu) * abs(direction) + 1e-9)
+    loin = [s for s in segments if abs((s.start + s.end) / 2 - complex(50, 50)) > 8]
+    assert np.mean([cos_radial(s) > 0.9 for s in loin]) > 0.9
+    assert min(s.length() for s in segments) >= 1.0  # en morceaux d'au moins 1 mm
+    # luminosité unie : l'orientation choisie (horizontales), à l'écart de cette luminosité
+    Image.new("L", (100, 100), 77).save(tmp_path / "uni.png")  # 30 % : écart de 2 + 4 × 0,3 / 0,9 = 3,3 mm
+    remplir((str(tmp_path / "carre.svg"), str(tmp_path / "uni.png"), str(tmp_path / "u.svg"), 1.0,
+             {**r, "orientation": 0.0}))
+    segments = _segments_svg(tmp_path / "u.svg")
+    assert all(abs(s.end.imag - s.start.imag) < 0.05 * s.length() + 1e-9 for s in segments)
+    hauteurs = sorted({round(s.start.imag, 1) for s in segments})
+    assert 25 <= len(hauteurs) <= 35 and min(np.diff(hauteurs)) > 3.3 / 2
+    # sans image : rien, avec un avertissement
+    resume = remplir((str(tmp_path / "carre.svg"), None, str(tmp_path / "v.svg"), 1.0, r))
+    assert resume["avertissements"] and "<path" not in (tmp_path / "v.svg").read_text()

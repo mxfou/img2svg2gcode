@@ -680,3 +680,60 @@ def test_lignes_de_pente(tmp_path):
     # sans image : rien, avec un avertissement
     resume = remplir((str(tmp_path / "carre.svg"), None, str(tmp_path / "v.svg"), 1.0, r))
     assert resume["avertissements"] and "<path" not in (tmp_path / "v.svg").read_text()
+
+
+def _scene(graine, largeur=400, hauteur=300):
+    """Formes grises au hasard sur du blanc (une « photo » de test)."""
+    from PIL import ImageDraw
+    rng = np.random.default_rng(graine)
+    image = Image.new("L", (largeur, hauteur), 255)
+    dessin = ImageDraw.Draw(image)
+    for _ in range(40):
+        x, y = rng.integers(0, largeur), rng.integers(0, hauteur)
+        l, h = rng.integers(10, 80), rng.integers(10, 80)
+        forme = dessin.ellipse if rng.random() < 0.5 else dessin.rectangle
+        forme([x, y, x + l, y + h], fill=int(rng.integers(0, 200)))
+    return image
+
+
+def test_recaler(tmp_path, donnees):
+    from moteur.noeuds import calques
+    reference = _scene(1)
+    # « refaite par Venice » : agrandie ×1,25 et posée avec des bords blancs ajoutés (25 px à gauche, 40 en haut)
+    agrandie = reference.resize((500, 375), Image.Resampling.LANCZOS)
+    image = Image.new("L", (560, 480), 255)
+    image.paste(agrandie, (25, 40))
+    k, dx, dy, ressemblance = calques.estimer_recalage(image, reference, 0.3)
+    assert abs(k - 0.8) < 0.008 and abs(dx + 20) <= 1.5 and abs(dy + 32) <= 1.5 and ressemblance > 0.8
+    recalee, cadre = calques.recadrer(image, k, dx, dy, reference.size)
+    assert abs(cadre[0] - 25) <= 2 and abs(cadre[1] - 40) <= 2 and abs(cadre[2] - 500) <= 5
+    ecart = np.abs(np.asarray(recalee.resize(reference.size), float) - np.asarray(reference, float))
+    assert ecart.mean() < 8
+    # ce qui dépasse de l'image est blanc
+    recalee, _ = calques.recadrer(image.convert("RGB"), 0.8, 30.0, 0.0, reference.size)
+    assert recalee.mode == "RGB" and recalee.getpixel((0, 0)) == (255, 255, 255)
+    # deux scènes sans rapport : ressemblance faible
+    assert calques.estimer_recalage(_scene(2), reference, 0.3)[3] < calques.SEUIL_RESSEMBLANCE
+
+    # dans une toile : la taille d'origine de la référence passe aux images recalées
+    tampon = io.BytesIO()
+    image.save(tampon, "PNG")
+    a_recaler = donnees.bibliotheque.ajouter(tampon.getvalue(), {"nom": "venice.png"})["id"]
+    tampon = io.BytesIO()
+    reference.save(tampon, "PNG")
+    ref = donnees.bibliotheque.ajouter(tampon.getvalue(), {"nom": "photo.png"})["id"]
+    t = toile.nouvelle_toile("essai")
+    t["noeuds"] = {
+        "photo": {"type": "image", "reglages": {"image": ref}},
+        "venice": {"type": "image", "reglages": {"image": a_recaler}},
+        "recaler": {"type": "recaler", "entrees": {"images": [{"noeud": "venice", "port": "image"}],
+                                                   "reference": [{"noeud": "photo", "port": "image"}]}},
+    }
+    t = toile.valider(t)[0]
+    ident = donnees.creer(t)
+    execution.executer(t, donnees.dossier_toile(ident), donnees.env)
+    sortie = execution.etats(t, donnees.dossier_toile(ident), donnees.env)["recaler"]["resultat"]
+    [calque] = sortie["sorties"]["images"]
+    assert (calque["meta"]["largeur_source_px"], calque["meta"]["hauteur_source_px"]) == (400, 300)
+    assert not sortie["avertissements"]
+    assert abs(Image.open(os.path.join(sortie["dossier"], calque["fichier"])).width - 500) <= 5

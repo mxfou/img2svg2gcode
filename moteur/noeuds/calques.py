@@ -1,5 +1,5 @@
-"""Nœuds de calques : en choisir, en fusionner, les agrandir, les passer en
-noir et blanc."""
+"""Nœuds de calques : en choisir, en fusionner, les agrandir, les recaler, les
+passer en noir et blanc."""
 
 import math
 import os
@@ -7,10 +7,13 @@ import shutil
 
 import numpy as np
 from PIL import Image
+from scipy import ndimage, signal
 
 from moteur.execution import versions
 from moteur.noeuds.sources import PIXELS_MAX
 from moteur.registre import Port, Reglage, TypeNoeud, enregistrer, lire_groupes, lire_rangs
+
+SEUIL_RESSEMBLANCE = 0.2  # ressemblance des bords sous laquelle le recalage est douteux
 
 
 def _lier(source, destination):
@@ -205,6 +208,137 @@ class Agrandir(TypeNoeud):
             ctx.journal(f"   {calque['nom']} : ×{facteur:g}, {image.width}×{image.height} px")
 
 
+def _bords(image, largeur, sigma):
+    """Bords d'une image en niveaux de gris réduite à `largeur` : norme du
+    gradient, lissée, centrée et réduite (pour les comparer d'une image à
+    l'autre, photo ou dessin au trait)."""
+    hauteur = max(1, round(image.height * largeur / image.width))
+    a = np.asarray(image.resize((largeur, hauteur), Image.Resampling.BOX), dtype=np.float64) / 255.0
+    b = ndimage.gaussian_filter(np.hypot(ndimage.sobel(a, 0), ndimage.sobel(a, 1)), sigma)
+    return (b - b.mean()) / (b.std() + 1e-9)
+
+
+def _chercher(reference, image, taille_image, largeur, echelles, sigma):
+    """Meilleure correspondance (score, k, dx, dy) parmi les échelles `k`
+    (pixels de la référence par pixel de l'image, pour l'image de taille
+    `taille_image`) : le décalage, en pixels de la référence, est celui du
+    pic de la corrélation des bords."""
+    bords_ref = _bords(reference, largeur, sigma)
+    f = largeur / reference.width
+    meilleur = None
+    for k in echelles:
+        w = max(8, round(taille_image[0] * k * f))
+        bords = _bords(image, w, sigma)
+        c = signal.fftconvolve(bords_ref, bords[::-1, ::-1], mode="full") / math.sqrt(bords.size)
+        i = np.unravel_index(np.argmax(c), c.shape)
+        resultat = (float(c[i]), float(k), (i[1] - (bords.shape[1] - 1)) / f, (i[0] - (bords.shape[0] - 1)) / f)
+        if meilleur is None or resultat[0] > meilleur[0]:
+            meilleur = resultat
+    return meilleur
+
+
+def _ressemblance(reference, image, taille_image, k, dx, dy, largeur, sigma):
+    """Corrélation des bords des deux images calées, sur leur partie
+    commune, multipliée par la part de la référence que couvre l'image :
+    près de 1 pour la même image, 0,4 pour une photo et un dessin au trait
+    de la même scène, moins de 0,1 sans rapport."""
+    a = _bords(reference, largeur, sigma)
+    surface = a.size
+    f = largeur / reference.width
+    b = _bords(image, max(8, round(taille_image[0] * k * f)), sigma)
+    x, y = round(dx * f), round(dy * f)
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(a.shape[1], x + b.shape[1]), min(a.shape[0], y + b.shape[0])
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return 0.0
+    a, b = a[y0:y1, x0:x1], b[y0 - y:y1 - y, x0 - x:x1 - x]
+    a, b = a - a.mean(), b - b.mean()
+    correlation = float((a * b).sum() / (math.sqrt(float((a * a).sum() * (b * b).sum())) + 1e-9))
+    return correlation * (x1 - x0) * (y1 - y0) / surface
+
+
+def estimer_recalage(image, reference, marge):
+    """(k, dx, dy, ressemblance) pour caler `image` sur `reference` (images
+    PIL) : un pixel de l'image vaut k pixels de la référence, et son coin
+    haut-gauche tombe en (dx, dy) dans la référence. Échelles cherchées :
+    de celle qui fait coïncider les largeurs ou les hauteurs, à `marge` près
+    (fraction), d'abord en gros (référence réduite à 300 px de large), puis
+    finement (600 px). La ressemblance est celle de `_ressemblance`."""
+    reference, image_l = reference.convert("L"), image.convert("L")
+    taille = image_l.size
+    if image_l.width > 1200:  # une seule réduction de l'image, plus rapide
+        image_l = image_l.resize((1200, max(1, round(image_l.height * 1200 / image_l.width))), Image.Resampling.BOX)
+    k0 = (reference.width / taille[0], reference.height / taille[1])
+    gros = min(300, reference.width)
+    _, k, _, _ = _chercher(reference, image_l, taille, gros,
+                           np.geomspace(min(k0) * (1 - marge), max(k0) * (1 + marge), 30), 1.0)
+    fin = min(600, reference.width)
+    _, k, dx, dy = _chercher(reference, image_l, taille, fin, np.linspace(k * 0.96, k * 1.04, 17), 1.5)
+    return k, dx, dy, _ressemblance(reference, image_l, taille, k, dx, dy, fin, 1.5)
+
+
+def recadrer(image, k, dx, dy, taille_reference):
+    """`image` recadrée au cadre de la référence, à sa propre résolution
+    (sans rééchantillonnage) ; ce qui dépasse de l'image est blanc. Retourne
+    aussi le cadre (x0, y0, largeur, hauteur) en pixels de l'image."""
+    if image.mode == "1":
+        image = image.convert("L")
+    elif image.mode not in ("L", "RGB", "I;16", "I;16B", "I;16L"):
+        image = image.convert("RGB")
+    x0, y0 = round(-dx / k), round(-dy / k)
+    largeur, hauteur = round(taille_reference[0] / k), round(taille_reference[1] / k)
+    blanc = 65535 if image.mode.startswith("I;16") else (255 if image.mode == "L" else (255, 255, 255))
+    resultat = Image.new(image.mode, (largeur, hauteur), blanc)
+    resultat.paste(image, (-x0, -y0))
+    return resultat, (x0, y0, largeur, hauteur)
+
+
+class Recaler(TypeNoeud):
+    id = "recaler"
+    titre = "Recaler sur une image"
+    categorie = "Calques"
+    description = ("Cale des images sur une image de référence qui montre la même scène avec un autre cadrage "
+                   "(un dessin refait par Venice dans un autre format, une image agrandie…) : l'échelle et le "
+                   "décalage sont trouvés en comparant leurs bords, puis chaque image est recadrée au cadre "
+                   "exact de la référence, à sa propre résolution (ce qui manque est blanc). Mis à la même "
+                   "largeur par le G-code, leurs tracés se superposent.")
+    entrees = (Port("images", "images", "images à recaler"),
+               Port("reference", "images", "référence", multiple=False))
+    sorties = (Port("images", "images", "images recalées"),)
+    reglages = (
+        Reglage("marge", "écart d'échelle cherché (%)", "reel", 30.0, 5, 80, 5,
+                aide="autour de l'échelle qui fait coïncider les largeurs ou les hauteurs ; plus large : "
+                     "plus long"),
+    )
+    fonctions = (_bords, _chercher, _ressemblance, estimer_recalage, recadrer)
+
+    def empreinte_extra(self, reglages, env):
+        return versions("numpy", "scipy", "pillow")
+
+    def executer(self, ctx):
+        references = ctx.entrees["reference"]
+        if len(references) > 1:
+            ctx.avertir(f"{len(references)} images de référence reçues : la première sert de référence")
+        with Image.open(references[0]["chemin"]) as reference:
+            reference.load()
+        meta_ref = references[0]["meta"]
+        for calque in ctx.entrees["images"]:
+            with Image.open(calque["chemin"]) as image:
+                image.load()
+            k, dx, dy, ressemblance = estimer_recalage(image, reference, ctx.reglages["marge"] / 100)
+            recalee, (x0, y0, largeur, hauteur) = recadrer(image, k, dx, dy, reference.size)
+            recalee.save(ctx.chemin(f"{calque['nom']}.png"))
+            meta = dict(calque["meta"])
+            meta["largeur_source_px"] = meta_ref.get("largeur_source_px", reference.width)
+            meta["hauteur_source_px"] = meta_ref.get("hauteur_source_px", reference.height)
+            ctx.ajouter("images", f"{calque['nom']}.png", calque["nom"], meta)
+            ctx.journal(f"   {calque['nom']} : 1 px = {k:.3f} px de la référence ; cadre de la référence : "
+                        f"{largeur} × {hauteur} px à partir de ({x0}, {y0}) ; ressemblance {ressemblance:.2f}")
+            if ressemblance < SEUIL_RESSEMBLANCE:
+                ctx.avertir(f"{calque['nom']} : recalage incertain, les deux images se ressemblent peu "
+                            f"({ressemblance:.2f}) : vérifier le résultat")
+
+
 def seuiller(chemin, seuil, inverser):
     """Image en noir et blanc pur (mode L, 0 ou 255) et part de noir : un
     pixel dont la luminosité (de 0 à 100 %) est sous `seuil` devient noir,
@@ -254,4 +388,5 @@ class Seuil(TypeNoeud):
 enregistrer(ChoisirCalques())
 enregistrer(FusionnerCalques())
 enregistrer(Agrandir())
+enregistrer(Recaler())
 enregistrer(Seuil())

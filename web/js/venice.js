@@ -18,7 +18,15 @@ export async function chargerVenice(rafraichir = false) {
   return etatVenice;
 }
 
-export const dollars = (x) => (x === 0 ? "0 $" : `${x.toFixed(x < 0.1 ? 3 : 2).replace(".", ",")} $`);
+// 0,03 · 0,026 · 0,29 : trois décimales sous 0,1 $ seulement si la dernière compte
+function montant(x) {
+  if (x === 0) return "0";
+  let texte = x.toFixed(x < 0.1 ? 3 : 2);
+  if (x < 0.1 && texte.endsWith("0")) texte = texte.slice(0, -1);
+  return texte.replace(".", ",");
+}
+
+export const dollars = (x) => `${montant(x)} $`;
 
 // Prix d'une image rendue, comme Modele.prix côté serveur
 function prix(m, { resolution = "", qualite = "", images = 1 } = {}) {
@@ -28,6 +36,29 @@ function prix(m, { resolution = "", qualite = "", images = 1 } = {}) {
   if (res && q && m.prix_qualites?.[res]?.[q] !== undefined) base = m.prix_qualites[res][q];
   else if (res && m.prix_resolutions?.[res] !== undefined) base = m.prix_resolutions[res];
   return base + Math.max(0, images - m.images_incluses) * m.prix_image_supp;
+}
+
+// Prix possibles d'une image avec ce modèle (toutes résolutions et qualités)
+function prixPossibles(m) {
+  const valeurs = [];
+  const resolutions = new Set([...Object.keys(m.prix_resolutions || {}), ...Object.keys(m.prix_qualites || {})]);
+  for (const r of resolutions) {
+    const parQualite = Object.values(m.prix_qualites?.[r] || {});
+    if (parQualite.length) valeurs.push(...parQualite);
+    else if (m.prix_resolutions?.[r] !== undefined) valeurs.push(m.prix_resolutions[r]);
+  }
+  if (!valeurs.length && m.prix_base !== null && m.prix_base !== undefined) valeurs.push(m.prix_base);
+  // modèle d'édition qui fait payer l'image de base comme une image en plus
+  const supplement = Math.max(0, 1 - (m.images_incluses ?? 1)) * (m.prix_image_supp || 0);
+  return valeurs.map((v) => v + supplement);
+}
+
+// « 0,03 $ », ou « 0,02 à 0,84 $ » si le prix dépend de la résolution ou de la qualité
+function etiquettePrix(m) {
+  const valeurs = prixPossibles(m);
+  if (!valeurs.length) return "";
+  const min = Math.min(...valeurs), max = Math.max(...valeurs);
+  return min === max ? dollars(min) : `${montant(min)} à ${dollars(max)}`;
 }
 
 function liste(libelle, valeur, options, changer, aide = "") {
@@ -63,12 +94,23 @@ export function formulaireVenice(ed, id, type) {
   };
   const generique = (cle, libelle) => controleReglage({ ...reglage(cle), libelle: libelle || reglage(cle).libelle },
     valeur(cle), (v) => changer({ [cle]: v }));
+  // chaque modèle avec le prix d'une image (fourchette s'il dépend de la résolution ou de la qualité)
   const choixModele = (modeles, defaut, remise) => {
-    const nomDefaut = modeles.find((m) => m.id === defaut)?.nom || "aucun";
-    return liste("modèle", valeur("modele"), [["", `par défaut (${nomDefaut})`],
-      ...modeles.map((m) => [m.id, `${m.nom}${m.recommande ? " ★" : ""}`])], (v) => changer({ modele: v, ...remise }),
-    modeles.find((m) => m.id === (valeur("modele") || defaut))?.description?.slice(0, 200) || "");
+    const avecPrix = (m) => [m.nom + (m.recommande ? " ★" : ""), etiquettePrix(m)].filter(Boolean).join(" · ");
+    const modeleDefaut = modeles.find((m) => m.id === defaut);
+    return liste("modèle (prix d'une image)", valeur("modele"),
+      [["", `par défaut (${modeleDefaut ? avecPrix(modeleDefaut) : "aucun"})`],
+        ...modeles.map((m) => [m.id, avecPrix(m)])], (v) => changer({ modele: v, ...remise }),
+      modeles.find((m) => m.id === (valeur("modele") || defaut))?.description?.slice(0, 200) || "");
   };
+  // résolutions et qualités avec leur prix, l'autre réglage restant celui choisi
+  const choixResolution = (m, images = 1) => liste("résolution", valeur("resolution") || m.resolution_defaut || m.resolutions[0],
+    m.resolutions.map((r) => [r, `${r} · ${dollars(prix(m, { resolution: r, qualite: valeur("qualite"), images }))}`]),
+    (v) => changer({ resolution: v }));
+  const choixQualite = (m) => liste("qualité", valeur("qualite") || m.qualite_defaut || m.qualites[0],
+    m.qualites.map((q) => [q, `${q} · ${dollars(prix(m, {
+      resolution: m.famille === "tier" ? valeur("resolution") : "", qualite: q }))}`]),
+    (v) => changer({ qualite: v }));
   const cout = (texte) => el("p", { class: "cout-venice" }, texte, el("span", { class: "discret" }, " · confirmé au lancement"));
 
   const generer = () => {
@@ -85,14 +127,8 @@ export function formulaireVenice(ed, id, type) {
       lignes.push(liste("format", valeur("taille") || m.ratio_defaut || m.ratios[0],
         m.ratios.map((r) => [r, r]), (v) => changer({ taille: v })));
     }
-    if (m.famille === "tier") {
-      lignes.push(liste("résolution", valeur("resolution") || m.resolution_defaut || m.resolutions[0],
-        m.resolutions.map((r) => [r, r]), (v) => changer({ resolution: v })));
-    }
-    if (m.qualites.length) {
-      lignes.push(liste("qualité", valeur("qualite") || m.qualite_defaut || m.qualites[0],
-        m.qualites.map((q) => [q, q]), (v) => changer({ qualite: v })));
-    }
+    if (m.famille === "tier") lignes.push(choixResolution(m));
+    if (m.qualites.length) lignes.push(choixQualite(m));
     if (venice.styles.length) {
       lignes.push(liste("style", valeur("style"), [["", "aucun"], ...venice.styles.map((s) => [s, s])],
         (v) => changer({ style: v })));
@@ -112,15 +148,13 @@ export function formulaireVenice(ed, id, type) {
     lignes.push(generique("consigne", `consigne (${m.limite_consigne} caractères au plus)`));
     lignes.push(liste("format", valeur("ratio"), [["", "celui de l'image"],
       ...m.ratios.filter((r) => r !== "auto").map((r) => [r, r])], (v) => changer({ ratio: v })));
-    if (m.famille === "tier") {
-      lignes.push(liste("résolution", valeur("resolution") || m.resolution_defaut || m.resolutions[0],
-        m.resolutions.map((r) => [r, r]), (v) => changer({ resolution: v })));
-    }
+    const references = ed.toile.noeuds[id].entrees?.references?.length || 0;
+    if (m.famille === "tier") lignes.push(choixResolution(m, 1 + references));
     lignes.push(generique("format"));
     if (m.transparent) lignes.push(generique("transparent"));
-    const references = ed.toile.noeuds[id].entrees?.references?.length || 0;
+    const supplement = m.prix_image_supp > 0 ? `, ${dollars(m.prix_image_supp)} de plus chacune` : "";
     lignes.push(el("p", { class: "discret" }, m.max_images > 1
-      ? `Références : ${m.max_images - 1} au plus avec ce modèle.` : "Ce modèle n'accepte pas d'image de référence."));
+      ? `Références : ${m.max_images - 1} au plus avec ce modèle${supplement}.` : "Ce modèle n'accepte pas d'image de référence."));
     const unite = prix(m, { resolution: m.famille === "tier" ? valeur("resolution") : "", images: 1 + references });
     lignes.push(cout(`Coût estimé : ${dollars(unite)} par image à modifier`));
     return lignes;
@@ -132,7 +166,12 @@ export function formulaireVenice(ed, id, type) {
     if (venice.disponible) lignes.push(compte(venice));
     if (type.id === "venice_agrandir") {
       const prixFacteur = venice.prix_agrandir?.[String(valeur("facteur"))];
-      return [...lignes, generique("facteur"), generique("creativite"),
+      const facteurs = reglage("facteur").choix.map(([v, texte]) => [String(v), texte, v]);
+      const choixFacteur = liste("agrandissement", String(valeur("facteur")), facteurs.map(([v, texte]) => {
+        const p = venice.prix_agrandir?.[v];
+        return [v, p !== undefined ? `${texte} · ${dollars(p)}` : texte];
+      }), (v) => changer({ facteur: facteurs.find((f) => f[0] === v)[2] }));
+      return [...lignes, choixFacteur, generique("creativite"),
         prixFacteur !== undefined ? cout(`Coût estimé : ${dollars(prixFacteur)} par image`) : null].filter(Boolean);
     }
     if (type.id === "venice_detourer") {

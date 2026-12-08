@@ -1,8 +1,7 @@
-"""Tests transverses : chemins G'MIC, prévisualisation, import de la GUI."""
+"""Tests transverses : chemins G'MIC, prévisualisation, normalisation par couleur."""
 
 import json
 import os
-import runpy
 
 import numpy as np
 import pytest
@@ -53,13 +52,6 @@ def test_epaisseur_trait_mm(tmp_path):
         img = np.array(Image.open(tmp_path / "8-preview" / "black.png").convert("L"))
         largeurs[mm] = int((img[:, img.shape[1] // 2] < 128).sum())
     assert largeurs == {0.5: 5, 2.0: 20}
-
-
-def test_import_gui_sans_fenetre():
-    """Réimporter main.py (ce que font les processus en spawn/forkserver)
-    ne doit pas construire l'interface."""
-    ns = runpy.run_path(os.path.join(RACINE, "main.py"), run_name="__mp_main__")
-    assert ns["app"] is None
 
 
 def test_relancer_une_etape_ne_laisse_pas_d_anciens_fichiers(tmp_path):

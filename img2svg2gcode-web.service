@@ -8,8 +8,13 @@
 #   systemctl --user daemon-reload && systemctl --user enable --now img2svg2gcode-web
 #   loginctl enable-linger "$USER"          # garde le service actif sans session ouverte
 #
-# Mise à jour : git -C ~/services/img2svg2gcode pull && systemctl --user restart img2svg2gcode-web
+# Mise à jour : cd ~/services/img2svg2gcode && git pull && uv sync --frozen \
+#                 && systemctl --user restart img2svg2gcode-web
 # Journal :     journalctl --user-unit img2svg2gcode-web -f
+#
+# Données (toiles, bibliothèque d'images, relevé des dépenses Venice) : ~/.local/share/img2svg2gcode,
+# hors du clone (option --donnees de web.py). Clé d'API Venice : ~/.config/img2svg2gcode/venice.env,
+# la clé seule, lisible par toi seul (chmod 600) ; seul le serveur la lit, jamais les calculs.
 #
 # Le serveur écoute sur l'IP Tailscale du Pi, lue à chaque démarrage (tailscale ip -4) : il n'est joignable
 # que depuis le tailnet. Au boot, si Tailscale n'a pas encore son adresse, le démarrage échoue (jamais
@@ -23,6 +28,8 @@ WorkingDirectory=%h/services/img2svg2gcode
 ExecStart=/bin/sh -c 'hote=$$(tailscale ip -4) && [ -n "$$hote" ] && \
     exec %h/.local/bin/uv run --frozen web.py --hote "$$hote"'
 Environment=PYTHONUNBUFFERED=1
+# Plafond des dépenses Venice par jour, en dollars (2 par défaut ; négatif : sans plafond)
+#Environment=IMG2SVG2GCODE_PLAFOND_JOUR=2
 # uv sort avec le code 143 quand systemd l'arrête (SIGTERM) : c'est un arrêt normal.
 SuccessExitStatus=143
 Restart=always

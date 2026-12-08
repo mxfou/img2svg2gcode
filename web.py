@@ -44,6 +44,7 @@ import re
 import secrets
 import shutil
 import signal
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -964,18 +965,37 @@ def creer_app(dossier_donnees=None, local=False, hotes=None, venice=None):
     return app
 
 
+def noms_tailscale():
+    """Noms MagicDNS de cette machine (court et complet), lus auprès de
+    Tailscale au démarrage : la page s'ouvre aussi par http://<nom>:<port>.
+    Vide sans Tailscale."""
+    try:
+        sortie = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=5)
+        moi = json.loads(sortie.stdout).get("Self") or {}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return set()
+    noms = set()
+    dns = (moi.get("DNSName") or "").rstrip(".").lower()
+    if dns:
+        noms |= {dns, dns.split(".")[0]}
+    if moi.get("HostName"):
+        noms.add(moi["HostName"].lower())
+    return noms
+
+
 def main():
     import uvicorn
     parser = argparse.ArgumentParser(description="Interface web d'img2svg2gcode (toile à nœuds)")
     parser.add_argument("--hote", default="127.0.0.1", help="adresse d'écoute (défaut : 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8765, help="port (défaut : 8765)")
     parser.add_argument("--donnees", help="dossier des données (défaut : ~/.local/share/img2svg2gcode)")
-    parser.add_argument("--hotes", help="noms d'hôte acceptés en plus de l'adresse d'écoute, séparés par "
-                                        "des virgules (ex. un nom MagicDNS)")
+    parser.add_argument("--hotes", help="noms d'hôte acceptés en plus de l'adresse d'écoute et des noms "
+                                        "MagicDNS de la machine, séparés par des virgules")
     args = parser.parse_args()
     local = ipaddress.ip_address(args.hote).is_loopback if re.match(r"^[0-9a-f.:]+$", args.hote) else False
     hotes = {f"{args.hote}:{args.port}", f"localhost:{args.port}", f"127.0.0.1:{args.port}"}
     hotes |= {h.strip() for h in (args.hotes or os.environ.get("IMG2SVG2GCODE_HOTES", "")).split(",") if h.strip()}
+    hotes |= {f"{nom}:{args.port}" for nom in noms_tailscale()}
     app = creer_app(args.donnees, local=local, hotes=hotes)
     print(f"🌐 interface web : http://{args.hote}:{args.port}  (données dans {Donnees(args.donnees).racine})")
     uvicorn.run(app, host=args.hote, port=args.port, log_level="warning")

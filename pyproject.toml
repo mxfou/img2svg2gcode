@@ -1,12 +1,11 @@
 [project]
 name = "img2svg2gcode"
 version = "0.1.0"
-description = "Add your description here"
+description = "Toile à nœuds qui transforme des images en G-code pour traceur à stylos"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "gmic>=3.6.3.post1",
-    "guizero>=1.6.0",
     "numpy>=2.4.4",
     "pillow>=12.2.0",
     "pyautotrace>=0.0.7",
@@ -20,7 +19,6 @@ dependencies = [
 [dependency-groups]
 dev = [
     "httpx2>=2.13.1",
-    "pdoc>=16.0.0",
     "pytest>=9.1.1",
 ]
 

@@ -438,3 +438,39 @@ def test_seuil_noir_et_blanc(tmp_path, donnees):
     assert [(c["nom"], c["meta"]["niveau"]) for c in sortie["sorties"]["images"]] == [("image_0", 0), ("image_50", 50)]
     for c in sortie["sorties"]["images"]:
         assert set(np.unique(np.asarray(Image.open(os.path.join(sortie["dossier"], c["fichier"]))))) <= {0, 255}
+
+
+def test_agrandir(tmp_path, donnees, monkeypatch):
+    from moteur.noeuds import calques
+    Image.fromarray(np.array([[0, 255], [255, 0]], dtype=np.uint8), "L").save(tmp_path / "damier.png")
+    image, facteur = calques.agrandir_image(tmp_path / "damier.png", 3, "lanczos")
+    valeurs = np.asarray(image)
+    assert facteur == 3 and image.mode == "L" and image.size == (6, 6)
+    assert len(np.unique(valeurs)) > 2  # bords adoucis, à seuiller ensuite
+    image, _ = calques.agrandir_image(tmp_path / "damier.png", 2, "plus_proche")
+    assert np.asarray(image).tolist() == [[0, 0, 255, 255]] * 2 + [[255, 255, 0, 0]] * 2
+    # 1 bit : passe en niveaux de gris pour être adouci
+    Image.fromarray(np.array([[True, False]])).convert("1").save(tmp_path / "bit.png")
+    assert calques.agrandir_image(tmp_path / "bit.png", 2, "lanczos")[0].mode == "L"
+    # plafond de pixels : facteur ramené
+    monkeypatch.setattr(calques, "PIXELS_MAX", 36)
+    image, facteur = calques.agrandir_image(tmp_path / "damier.png", 8, "lanczos")
+    assert facteur == 3 and image.size == (6, 6)
+    monkeypatch.setattr(calques, "PIXELS_MAX", 2)
+    assert calques.agrandir_image(tmp_path / "damier.png", 8, "lanczos")[1] == 1.0
+    monkeypatch.undo()
+
+    # dans une toile : taille ×2, métadonnées gardées, agrandissement noté
+    t = toile.nouvelle_toile("essai")
+    t["noeuds"] = {
+        "image": {"type": "image", "reglages": {"image": _image(donnees)}},
+        "agrandir": {"type": "agrandir", "reglages": {"facteur": 2},
+                     "entrees": {"images": [{"noeud": "image", "port": "image"}]}},
+    }
+    t = toile.valider(t)[0]
+    ident = donnees.creer(t)
+    execution.executer(t, donnees.dossier_toile(ident), donnees.env)
+    sortie = execution.etats(t, donnees.dossier_toile(ident), donnees.env)["agrandir"]["resultat"]
+    [calque] = sortie["sorties"]["images"]
+    assert calque["meta"]["agrandissement"] == 2 and calque["meta"]["largeur_source_px"] == 60
+    assert Image.open(os.path.join(sortie["dossier"], calque["fichier"])).size == (120, 80)

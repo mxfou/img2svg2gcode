@@ -14,7 +14,8 @@ métadonnées connues :
 - `niveau` : décalage (%) du découpage en niveaux du mode CMJN ;
 - `reference` : luminosité de référence d'une couleur (séparation en couleurs) ;
 - `largeur_source_px`, `hauteur_source_px` : taille de l'image de départ ;
-- `agrandissement` : agrandissement appliqué à l'image avant la séparation.
+- `agrandissement` : agrandissement appliqué à l'image (séparation en
+  couleurs, nœud Agrandir), qui règle les distances de la normalisation.
 """
 
 import math

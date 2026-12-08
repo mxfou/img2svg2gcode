@@ -1,5 +1,7 @@
-"""Nœuds de calques : en choisir, en fusionner, les passer en noir et blanc."""
+"""Nœuds de calques : en choisir, en fusionner, les agrandir, les passer en
+noir et blanc."""
 
+import math
 import os
 import shutil
 
@@ -7,6 +9,7 @@ import numpy as np
 from PIL import Image
 
 from moteur.execution import versions
+from moteur.noeuds.sources import PIXELS_MAX
 from moteur.registre import Port, Reglage, TypeNoeud, enregistrer, lire_groupes, lire_rangs
 
 
@@ -139,6 +142,69 @@ class FusionnerCalques(TypeNoeud):
             ctx.journal(f"   {premier['nom']} : {len(membres)} calques fusionnés ({', '.join(c['nom'] for c in membres)})")
 
 
+INTERPOLATIONS = {
+    "lanczos": Image.Resampling.LANCZOS,
+    "bicubique": Image.Resampling.BICUBIC,
+    "plus_proche": Image.Resampling.NEAREST,
+}
+
+
+def agrandir_image(chemin, facteur, interpolation):
+    """Image agrandie `facteur` fois (arrondi au pixel), et le facteur
+    appliqué : ramené au plus grand qui reste sous `PIXELS_MAX`. Les images
+    d'un bit passent en niveaux de gris et les autres modes (palette, CMJN…)
+    en RGB, pour que l'agrandissement adoucisse leurs bords."""
+    with Image.open(chemin) as image:
+        image.load()
+    if image.mode == "1":
+        image = image.convert("L")
+    elif image.mode not in ("L", "LA", "RGB", "RGBA", "I;16", "I;16B", "I;16L", "I"):
+        image = image.convert("RGBA" if image.mode == "P" and "transparency" in image.info else "RGB")
+    largeur, hauteur = image.size
+    facteur = min(float(facteur), math.sqrt(PIXELS_MAX / (largeur * hauteur)))
+    if facteur <= 1:
+        return image, 1.0
+    taille = (round(largeur * facteur), round(hauteur * facteur))
+    return image.resize(taille, INTERPOLATIONS[interpolation]), facteur
+
+
+class Agrandir(TypeNoeud):
+    id = "agrandir"
+    titre = "Agrandir (sans IA)"
+    categorie = "Calques"
+    description = ("Agrandit chaque calque en adoucissant ses bords, sans rien inventer : gratuit et rapide. "
+                   "Placé avant un Seuil, il donne des traits nets et lisses à la vectorisation d'une petite "
+                   "image, au lieu de bords en escalier. La taille du dessin ne change pas : le G-code la "
+                   "règle en mm. Pour ajouter des détails, voir « Agrandir (Venice) ».")
+    entrees = (Port("images", "images", "calques"),)
+    sorties = (Port("images", "images", "calques"),)
+    reglages = (
+        Reglage("facteur", "agrandissement (×)", "reel", 3.0, 1, 8, 0.5,
+                aide=f"ramené si l'image dépasserait {PIXELS_MAX // 1_000_000} Mpx ; "
+                     "la vectorisation est plus longue sur une grande image"),
+        Reglage("interpolation", "interpolation", "option", "lanczos", choix=(
+            ("lanczos", "Lanczos (net, conseillé)"), ("bicubique", "bicubique (plus doux)"),
+            ("plus_proche", "plus proche voisin (pixels visibles)"))),
+    )
+    fonctions = (agrandir_image,)
+
+    def empreinte_extra(self, reglages, env):
+        return versions("pillow")
+
+    def executer(self, ctx):
+        r = ctx.reglages
+        for calque in ctx.entrees["images"]:
+            image, facteur = agrandir_image(calque["chemin"], r["facteur"], r["interpolation"])
+            if facteur < r["facteur"]:
+                ctx.avertir(f"{calque['nom']} : agrandissement ramené à ×{facteur:.2f} "
+                            f"(au-delà de {PIXELS_MAX // 1_000_000} Mpx)")
+            image.save(ctx.chemin(f"{calque['nom']}.png"))
+            meta = dict(calque["meta"])
+            meta["agrandissement"] = round(meta.get("agrandissement", 1) * facteur, 4)
+            ctx.ajouter("images", f"{calque['nom']}.png", calque["nom"], meta)
+            ctx.journal(f"   {calque['nom']} : ×{facteur:g}, {image.width}×{image.height} px")
+
+
 def seuiller(chemin, seuil, inverser):
     """Image en noir et blanc pur (mode L, 0 ou 255) et part de noir : un
     pixel dont la luminosité (de 0 à 100 %) est sous `seuil` devient noir,
@@ -187,4 +253,5 @@ class Seuil(TypeNoeud):
 
 enregistrer(ChoisirCalques())
 enregistrer(FusionnerCalques())
+enregistrer(Agrandir())
 enregistrer(Seuil())

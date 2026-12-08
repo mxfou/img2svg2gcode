@@ -24,11 +24,12 @@ import svgpathtools, json, re, shutil, hashlib
 # Helpers pour la parallélisation par process
 # ---------------------------------------------------------------------------
 # Chaque ProcessPoolExecutor relance ses workers comme des processus Python
-# indépendants. Pour les étapes G'MIC, on initialise une instance + on charge
-# le stdlib une seule fois par worker (sinon : ~3 Mo rechargés par tâche).
+# indépendants. Pour les étapes G'MIC, on crée une seule instance G'MIC par
+# worker, réutilisée pour toutes ses tâches. G'MIC utilise sa bibliothèque
+# standard intégrée (celle de gmic-py) : filtres et moteur ont ainsi toujours
+# la même version.
 
 _gmic_worker = None
-_GMIC_STDLIB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gmic_stdlib.gmic")
 
 
 def _gmic_chemin(chemin):
@@ -41,7 +42,6 @@ def _init_gmic_worker():
     """Initialiseur de ProcessPoolExecutor pour les étapes G'MIC."""
     global _gmic_worker
     _gmic_worker = gmic.Gmic()
-    _gmic_worker.run(f"command {_gmic_chemin(_GMIC_STDLIB_PATH)}")
 
 
 def _gmic_run_task(args):
@@ -92,6 +92,11 @@ PIXELS_MAX_AGRANDISSEMENT = 25_000_000
 # Lissage du voisinage (px) de `fx_normalize_local`, non exposé dans les
 # réglages : valeur trouvée expérimentalement pour le mode CMJN.
 NORMALISATION_LISSAGE_VOISINAGE = 27.12
+# Canaux traités par `fx_normalize_local` (dernier argument, numéro de la
+# liste de `apply_channels`) : la luminance Y de YCbCr. Cette numérotation
+# change d'une version de G'MIC à l'autre (12 dans les bibliothèques de 2026,
+# où 11 désigne YCbCr entier) : à vérifier à chaque mise à jour de gmic-py.
+NORMALISATION_CANAUX = 11
 
 # Luminosité L (0 à 100) de l'image séparée, enregistrée en PNG 16 bits.
 FICHIER_LUMINOSITE = "luminosite.png"
@@ -531,7 +536,7 @@ def commande_cmjn(amplitude, rayon, lissage_moyen):
     """Commande G'MIC de l'étape 1 CMJN : 4 canaux C, M, J, N en négatif,
     normalisés localement."""
     return (f"rgb2cmyk split c negate fx_normalize_local "
-            f"{amplitude},{rayon},{NORMALISATION_LISSAGE_VOISINAGE},{lissage_moyen},1,12")
+            f"{amplitude},{rayon},{NORMALISATION_LISSAGE_VOISINAGE},{lissage_moyen},1,{NORMALISATION_CANAUX}")
 
 
 def cmyk_negatif_normalisation(fichier_entree, dossier_sortie_global, amplitude, rayon, lissage_moyen):
@@ -562,7 +567,6 @@ def cmyk_negatif_normalisation(fichier_entree, dossier_sortie_global, amplitude,
         Lissage de la composante moyenne (typiquement 0 à 60).
     """
     g = gmic.Gmic()
-    g.run(f"command {_gmic_chemin(_GMIC_STDLIB_PATH)}")
     dossier_sortie = "1-cmyk"
     dossier_sortie_complet = os.path.join(dossier_sortie_global, dossier_sortie)
     _preparer_dossier_sortie(dossier_sortie_complet)
@@ -649,9 +653,6 @@ def separer_couleurs_dans(fichier_entree, chemin_sortie, nombre, lissage, palett
     else:
         commande_palette = f"+colormap. {int(nombre)},1,1"
         print(f"recherche d'une palette de {int(nombre)} couleurs (k-means)")
-    # Bibliothèque intégrée à gmic-py, sans charger gmic_stdlib.gmic : le
-    # `colormap` de ce fichier échoue avec la version de G'MIC installée
-    # (« Unrecognized item '_0' »), et cette étape n'utilise pas de filtre fx_.
     g = gmic.Gmic()
     images = g.run(f"input {_gmic_chemin(fichier_entree)} to_rgb")
     largeur, hauteur = images[0].width, images[0].height
@@ -821,7 +822,7 @@ def commande_normalisation_couleur(luminosite, fichier_entree, fichier_sortie, r
     etendue = max(100 - reference, 1e-3)
     return (f"input {_gmic_chemin(luminosite)} "
             f"f \"255*(1-min(1,max(0,(100-i/{ECHELLE_LUMINOSITE})/{etendue:.6g})))\" "
-            f"fx_normalize_local {amplitude},{rayon_px},{voisinage:g},{lissage_px:g},1,12 "
+            f"fx_normalize_local {amplitude},{rayon_px},{voisinage:g},{lissage_px:g},1,{NORMALISATION_CANAUX} "
             f"input {_gmic_chemin(fichier_entree)} ge. 255 *. 255 max "
             f"output {_gmic_chemin(fichier_sortie)}")
 

@@ -161,3 +161,14 @@ def test_normalisation_des_cartes_de_couleur(tmp_path, capsys):
     os.remove(tmp_path / "1-couleurs" / "luminosite.png")
     with pytest.raises(FileNotFoundError):
         ip.normaliser_couleurs(str(tmp_path), 4.32, 11, 8.68)
+
+
+def test_normalisation_locale_sur_la_luminance():
+    """Le numéro de canaux de `fx_normalize_local` désigne la luminance dans la
+    bibliothèque de la version installée de G'MIC (la numérotation change
+    d'une version à l'autre : avec le mauvais numéro, la normalisation ne
+    touche que la chrominance d'une image grise, c'est-à-dire presque rien)."""
+    import gmic
+    images = gmic.ImageList()
+    gmic.Gmic().run(f'input 4,4,1,1,100 ac "add 50",{ip.NORMALISATION_CANAUX}', images, gmic.StringList())
+    assert images[0].to_numpy().mean() > 140

@@ -26,6 +26,7 @@ def _reglages_normalisation():
 
 class SeparationCmjn(TypeNoeud):
     id = "cmjn"
+    version = 2
     titre = "Séparation CMJN"
     categorie = "Séparation"
     description = ("Sépare l'image en 4 encres (cyan, magenta, jaune, noir), en négatif, puis équilibre "
@@ -120,6 +121,7 @@ class DeformationTramage(TypeNoeud):
 
 class SeparationCouleurs(TypeNoeud):
     id = "separation_couleurs"
+    version = 2
     titre = "Séparation en couleurs"
     categorie = "Séparation"
     description = ("Découpe l'image en aplats d'une palette de stylos, trouvée automatiquement "
@@ -162,6 +164,7 @@ class SeparationCouleurs(TypeNoeud):
 
 class NormalisationCouleurs(TypeNoeud):
     id = "normalisation_couleurs"
+    version = 2
     titre = "Normalisation par couleur"
     categorie = "Séparation"
     description = ("Équilibre le contraste de chaque voisinage (fx_normalize_local), calculé sur la "

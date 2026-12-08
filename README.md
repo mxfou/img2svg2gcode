@@ -374,7 +374,7 @@ Soit 2,4 à 2,8 fois plus rapide qu'avant les optimisations ci-dessous (99, 114,
 | 7 (gcode) | 1 tâche par couleur | 4 max |
 | 8 (preview) | lecture puis rendu parallèles par couleur, composition séquentielle | 4 max |
 
-Pour les étapes G'MIC, un `initializer=` crée **une seule instance G'MIC + recharge le stdlib** par worker process, qui est ensuite réutilisée pour toutes ses tâches.
+Pour les étapes G'MIC, un `initializer=` crée **une seule instance G'MIC** (avec sa bibliothèque standard intégrée) par worker process, qui est ensuite réutilisée pour toutes ses tâches.
 
 ### Reproductibilité
 

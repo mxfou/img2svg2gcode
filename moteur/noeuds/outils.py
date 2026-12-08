@@ -1,12 +1,9 @@
 """Outils communs aux nœuds : exécution parallèle, versions pour les empreintes."""
 
-import hashlib
 from concurrent.futures import ProcessPoolExecutor
 
 import img_process as ip
 from moteur.execution import versions
-
-_STDLIB = {}
 
 
 def q(chemin):
@@ -15,18 +12,15 @@ def q(chemin):
 
 
 def versions_gmic():
-    """Version de G'MIC et empreinte de la bibliothèque standard chargée :
-    une mise à jour de l'une ou de l'autre rend périmés les résultats G'MIC."""
-    if not _STDLIB:
-        with open(ip._GMIC_STDLIB_PATH, "rb") as f:
-            _STDLIB["sha256"] = hashlib.sha256(f.read()).hexdigest()[:16]
-    return {**versions("gmic"), "stdlib": _STDLIB["sha256"]}
+    """Version de gmic-py, qui fixe celle du moteur G'MIC et de sa bibliothèque
+    standard intégrée : une mise à jour rend périmés les résultats G'MIC."""
+    return {**versions("gmic"), "bibliotheque": "integree"}
 
 
 def executer_gmic(taches, libelle):
     """Exécute des commandes G'MIC complètes (lecture et écriture comprises)
-    en parallèle, une instance G'MIC avec la bibliothèque standard par
-    processus. `taches` : liste de (commande, message affiché à la fin)."""
+    en parallèle, une instance G'MIC par processus. `taches` : liste de
+    (commande, message affiché à la fin)."""
     if not taches:
         return
     print(f"{libelle} : {len(taches)} fichiers sur {ip._nb_workers(len(taches))} processus")

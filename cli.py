@@ -1173,9 +1173,9 @@ def commande_convertir(args):
 
 
 def commande_catalogue_gmic(args):
-    """Régénère le catalogue des filtres G'MIC (après une mise à jour de la stdlib)."""
+    """Régénère le catalogue des filtres G'MIC (après une mise à jour de gmic-py)."""
     from moteur.noeuds import gmic
-    catalogue = gmic.generer_catalogue()
+    catalogue = gmic.generer_catalogue(args.stdlib)
     print(f"{len(catalogue['filtres'])} filtres, {len(catalogue['exclus'])} exclus → {gmic.FICHIER_CATALOGUE}")
 
 
@@ -1218,6 +1218,8 @@ def ajouter_commandes_toile(sub):
     p.set_defaults(func=commande_convertir)
 
     p = sub.add_parser("catalogue-gmic", help="régénère le catalogue des filtres G'MIC")
+    p.add_argument("--stdlib", help="source de la bibliothèque standard de la version installée de G'MIC "
+                                    "(par défaut : téléchargé depuis le dépôt de G'MIC)")
     p.set_defaults(func=commande_catalogue_gmic)
 
     p = sub.add_parser("versions-noeuds", help="enregistre les versions des types de nœuds")

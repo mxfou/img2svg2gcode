@@ -10,7 +10,7 @@ from PIL import Image
 
 from moteur import execution, registre, toile, versions_noeuds
 from moteur.donnees import ConflitRevision, Donnees
-from moteur.noeuds import outils
+from moteur.noeuds import gmic as gmic_noeuds
 from moteur.resultats import Resultats
 
 
@@ -86,11 +86,11 @@ def test_dossier_temporaire_d_un_arret_brutal_efface(tmp_path):
     assert not temporaire.exists()
 
 
-def test_nouvelle_stdlib_rend_les_noeuds_gmic_perimes(donnees, monkeypatch):
+def test_nouvelle_version_de_gmic_rend_les_noeuds_gmic_perimes(donnees, monkeypatch):
     t, ident = _toile_couleurs(donnees)
     dossier = donnees.dossier_toile(ident)
     execution.executer(t, dossier, donnees.env, cible="separation")
-    monkeypatch.setitem(outils._STDLIB, "sha256", "autre_version")
+    monkeypatch.setitem(execution._VERSIONS, "gmic", "autre_version")
     etats = execution.etats(t, dossier, donnees.env)
     assert etats["image"]["etat"] == "a_jour" and etats["separation"]["etat"] == "perime"
 
@@ -237,6 +237,8 @@ def test_bibliotheque_formats_et_empreinte(donnees):
 def test_catalogue_gmic():
     catalogue = json.loads(open("moteur/noeuds/catalogue_gmic.json", encoding="utf-8").read())
     assert len(catalogue["filtres"]) > 300 and "fx_engrave" not in catalogue["exclus"]
+    # décrit d'après la bibliothèque de la version de G'MIC qui exécute les filtres
+    assert catalogue["gmic"] == gmic_noeuds.version_gmic()
     types = registre.types()
     assert "gmic:fx_engrave" in types and "gmic:fx_ditheredbw" in types
     # une couleur occupe 4 arguments, un point 2

@@ -4,8 +4,8 @@
   "code": "2c19e1fbdf51c57e"
  },
  "cmjn": {
-  "version": 1,
-  "code": "8b0f84f306ee1d47"
+  "version": 2,
+  "code": "5a83c31d81dbf7a5"
  },
  "deformation": {
   "version": 1,
@@ -20,8 +20,8 @@
   "code": "57ee4d93d791bc37"
  },
  "gmic_libre": {
-  "version": 1,
-  "code": "a7efae73fd0763e6"
+  "version": 2,
+  "code": "b54a6fa945f1caba"
  },
  "image": {
   "version": 1,
@@ -32,15 +32,15 @@
   "code": "a3cd1cd43a13299c"
  },
  "normalisation_couleurs": {
-  "version": 1,
-  "code": "8f8b81793e72e420"
+  "version": 2,
+  "code": "c054bf8ee363200a"
  },
  "rendu": {
   "version": 1,
   "code": "aa0a1d2282427792"
  },
  "separation_couleurs": {
-  "version": 1,
-  "code": "b3874b41ce5d18ee"
+  "version": 2,
+  "code": "fa63b6fa874f78b9"
  }
 }

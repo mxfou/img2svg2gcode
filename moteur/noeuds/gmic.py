@@ -1,9 +1,13 @@
 """Nœuds G'MIC : un type de nœud par filtre de la bibliothèque standard.
 
-Le catalogue des filtres (`catalogue_gmic.json`, à côté de ce module) est
-produit par la commande `parse_gui` de la bibliothèque standard elle-même,
-qui décrit chaque filtre et ses paramètres comme le greffon G'MIC de GIMP.
-Il est versionné avec le code et régénéré quand `gmic_stdlib.gmic` change :
+Les filtres s'exécutent avec la bibliothèque standard intégrée à gmic-py,
+de la même version que son moteur. Le catalogue des filtres
+(`catalogue_gmic.json`, à côté de ce module) est produit par la commande
+`parse_gui` de G'MIC, qui décrit chaque filtre et ses paramètres comme le
+greffon G'MIC de GIMP. Elle lit les lignes `#@gui` du source de cette
+bibliothèque, téléchargé depuis le dépôt de G'MIC à l'étiquette de la
+version installée (la bibliothèque intégrée n'a plus ses commentaires).
+Le catalogue est versionné avec le code ; après une mise à jour de gmic-py :
 
     uv run cli.py catalogue-gmic
 
@@ -183,9 +187,8 @@ def _commande_sur_liste(args):
     """Worker : commande G'MIC sur toute la liste, chaque image nommée d'après
     son calque. Écrit les images obtenues (0000.png…) et retourne leurs noms."""
     import gmic
-    stdlib, calques, commande, graine, dossier = args
+    calques, commande, graine, dossier = args
     g = gmic.Gmic()
-    g.run(f"command {q(stdlib)}")
     images, noms = gmic.ImageList(), gmic.StringList()
     for chemin, nom in calques:
         g.run(f"input {q(chemin)} name[-1] {nom}", images, noms)
@@ -198,6 +201,7 @@ def _commande_sur_liste(args):
 
 class CommandeLibre(TypeNoeud):
     id = "gmic_libre"
+    version = 2
     titre = "Commande G'MIC libre"
     categorie = "G'MIC"
     description = ("N'importe quelle commande G'MIC, appliquée à toute la liste des calques (chaque image "
@@ -242,7 +246,7 @@ class CommandeLibre(TypeNoeud):
         sous_dossier = ctx.dossier / ".liste"
         sous_dossier.mkdir()
         noms = executer_en_parallele(_commande_sur_liste, [(
-            ip._GMIC_STDLIB_PATH, [(c["chemin"], c["nom"]) for c in calques], r["commande"],
+            [(c["chemin"], c["nom"]) for c in calques], r["commande"],
             ip.graine_calque(r["graine"], "liste"), str(sous_dossier))])[0]
         restants = {c["nom"]: c for c in calques}
         utilises = set()
@@ -315,9 +319,7 @@ def _parametre(p):
 # Essai d'un filtre dans un processus à part (un filtre peut planter ou boucler)
 _ESSAI = """
 import sys, gmic
-g = gmic.Gmic()
-g.run('command "' + sys.argv[1] + '"')
-g.run(sys.argv[2])
+gmic.Gmic().run(sys.argv[1])
 """
 
 
@@ -332,7 +334,7 @@ def tester_filtres(filtres, delai=120):
 
     from PIL import Image
 
-    racine = Path(ip._GMIC_STDLIB_PATH).parent
+    racine = Path(ip.__file__).resolve().parent
     echecs = {}
     with tempfile.TemporaryDirectory() as temporaire:
         image = Path(temporaire) / "essai.png"
@@ -347,12 +349,12 @@ def tester_filtres(filtres, delai=120):
             commande = (f"{lecture} srand 0 {type_noeud.commande(type_noeud.reglages_par_defaut())} "
                         f"output {q(sortie / 'sortie.png')}")
             try:
-                fin = subprocess.run([sys.executable, "-c", _ESSAI, ip._GMIC_STDLIB_PATH, commande],
+                fin = subprocess.run([sys.executable, "-c", _ESSAI, commande],
                                      capture_output=True, text=True, timeout=delai, cwd=sortie)
             except subprocess.TimeoutExpired:
                 return filtre["commande"], f"plus de {delai} s avec les réglages par défaut"
             if fin.returncode != 0:
-                derniere = (fin.stderr.strip().splitlines() or ["?"])[-1][:200]
+                derniere = (fin.stderr.strip().splitlines() or ["?"])[-1].replace(temporaire, "…")[:200]
                 return filtre["commande"], f"échec avec les réglages par défaut : {derniere}"
             if not any(sortie.iterdir()):
                 return filtre["commande"], "aucune image produite"
@@ -367,14 +369,42 @@ def tester_filtres(filtres, delai=120):
     return echecs
 
 
-def generer_catalogue(tester=True):
-    """Analyse la bibliothèque standard avec `parse_gui json` (~40 s), essaie
-    chaque filtre (`tester_filtres`, quelques minutes) et écrit le catalogue.
-    Les filtres impossibles à décrire ou qui échouent sont listés dans `exclus`."""
+URL_STDLIB = "https://raw.githubusercontent.com/GreycLab/gmic/v.{version}/src/gmic_stdlib.gmic"
+
+
+def version_gmic():
+    """Version du moteur G'MIC de gmic-py (3.6.3 pour gmic-py 3.6.3.post1)."""
+    import gmic
+    return gmic.__version__
+
+
+def telecharger_stdlib(dossier):
+    """Source de la bibliothèque standard de la version installée de G'MIC,
+    depuis le dépôt de G'MIC ; retourne son chemin dans `dossier`."""
+    import urllib.request
+    chemin = Path(dossier) / "gmic_stdlib.gmic"
+    url = URL_STDLIB.format(version=version_gmic())
+    print(f"téléchargement de {url}")
+    with urllib.request.urlopen(url, timeout=60) as reponse:
+        chemin.write_bytes(reponse.read())
+    return chemin
+
+
+def generer_catalogue(stdlib=None, tester=True):
+    """Analyse le source de la bibliothèque standard (`stdlib`, téléchargé si
+    absent) avec `parse_gui json` (~40 s), essaie chaque filtre avec la
+    bibliothèque intégrée (`tester_filtres`, quelques minutes) et écrit le
+    catalogue. Les filtres impossibles à décrire ou qui échouent sont listés
+    dans `exclus`."""
+    import tempfile
+
+    if stdlib is None:
+        with tempfile.TemporaryDirectory() as temporaire:
+            return generer_catalogue(telecharger_stdlib(temporaire), tester)
     import gmic
     import numpy as np
 
-    stdlib = Path(ip._GMIC_STDLIB_PATH)
+    stdlib = Path(stdlib)
     g = gmic.Gmic()
     images = gmic.ImageList()
     g.run(f'it {q(stdlib)} parse_gui json,"*"', images, gmic.StringList())
@@ -428,7 +458,7 @@ def generer_catalogue(tester=True):
         exclus.update(echecs)
         uniques = [f for f in uniques if f["commande"] not in echecs]
     catalogue = {"stdlib_sha256": hashlib.sha256(stdlib.read_bytes()).hexdigest(),
-                 "gmic": analyse.get("gmic_version"), "filtres": uniques, "exclus": dict(sorted(exclus.items()))}
+                 "gmic": version_gmic(), "filtres": uniques, "exclus": dict(sorted(exclus.items()))}
     FICHIER_CATALOGUE.write_text(json.dumps(catalogue, ensure_ascii=False, indent=0) + "\n", encoding="utf-8")
     return catalogue
 

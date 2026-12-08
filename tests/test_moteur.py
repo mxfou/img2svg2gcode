@@ -241,6 +241,10 @@ def test_catalogue_gmic():
     assert catalogue["gmic"] == gmic_noeuds.version_gmic()
     types = registre.types()
     assert "gmic:fx_engrave" in types and "gmic:fx_ditheredbw" in types
+    # filtres de la communauté, rangés comme dans le greffon de GIMP
+    assert types["gmic:cl_lineart"].categorie == "G'MIC · Black & White"
+    assert types["gmic:samj_Contour_Epais"].categorie.startswith("G'MIC")
+    assert any(t.categorie.startswith("G'MIC communauté · ") for t in types.values())
     # une couleur occupe 4 arguments, un point 2
     damier = types["gmic:fx_chessboard"]
     assert damier.commande(damier.valider_reglages({})[0]).count(",") == 13

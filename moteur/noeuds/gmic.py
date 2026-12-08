@@ -1,12 +1,11 @@
 """Nœuds G'MIC : un type de nœud par filtre de la bibliothèque standard.
 
 Les filtres s'exécutent avec la bibliothèque standard intégrée à gmic-py,
-de la même version que son moteur. Le catalogue des filtres
+de la même version que son moteur : celle de G'MIC plus les filtres de la
+communauté (fichier `update<version>.gmic`). Le catalogue des filtres
 (`catalogue_gmic.json`, à côté de ce module) est produit par la commande
 `parse_gui` de G'MIC, qui décrit chaque filtre et ses paramètres comme le
-greffon G'MIC de GIMP. Elle lit les lignes `#@gui` du source de cette
-bibliothèque, téléchargé depuis le dépôt de G'MIC à l'étiquette de la
-version installée (la bibliothèque intégrée n'a plus ses commentaires).
+greffon G'MIC de GIMP, d'après les lignes `#@gui` de cette bibliothèque.
 Le catalogue est versionné avec le code ; après une mise à jour de gmic-py :
 
     uv run cli.py catalogue-gmic
@@ -30,7 +29,15 @@ FICHIER_CATALOGUE = Path(__file__).with_name("catalogue_gmic.json")
 # Modes d'entrée du greffon G'MIC qui donnent plusieurs calques au filtre
 # (* : tous, + : actif et dessous, - : actif et dessus, v / i : visibles / invisibles)
 MODES_MULTI_CALQUES = set("*+-vViI")
-CATEGORIES_EXCLUES = {"About"}
+CATEGORIES_EXCLUES = {"About", "Deprecated"}
+# Dossiers du menu principal de G'MIC (et sous-dossiers de « Silhouettes ») ;
+# les autres catégories sont celles des auteurs de filtres de la communauté
+# (menu « Testing » du greffon de GIMP).
+CATEGORIES_PRINCIPALES = {
+    "Arrays & Tiles", "Artistic", "Black & White", "Colors", "Contours", "Deformations", "Degradations",
+    "Details", "Frames", "Frequencies", "Layers", "Lights & Shadows", "Patterns", "Rendering", "Repair",
+    "Sequences", "Various", "Misc", "Nature", "Others",
+}
 
 
 def _slug(nom):
@@ -50,6 +57,7 @@ def _formater(valeur):
 
 class FiltreGmic(TypeNoeud):
     """Type de nœud d'un filtre du catalogue G'MIC."""
+    version = 2
     categorie = "G'MIC"
     entrees = (Port("images", "images", "calques"),)
     sorties = (Port("images", "images", "calques"),)
@@ -58,7 +66,8 @@ class FiltreGmic(TypeNoeud):
         self.commande_gmic = filtre["commande"]
         self.id = f"gmic:{filtre['commande']}"
         self.titre = filtre["nom"]
-        self.categorie = f"G'MIC · {filtre['categorie']}"
+        groupe = "G'MIC" if filtre["categorie"] in CATEGORIES_PRINCIPALES else "G'MIC communauté"
+        self.categorie = f"{groupe} · {filtre['categorie']}"
         self.description = filtre.get("description", "")
         self.multi_calques = bool(set(filtre.get("mode_entree") or "") & MODES_MULTI_CALQUES)
         self._arguments = []  # (clé du réglage ou None, valeur fixe, type)
@@ -354,7 +363,8 @@ def tester_filtres(filtres, delai=120):
             except subprocess.TimeoutExpired:
                 return filtre["commande"], f"plus de {delai} s avec les réglages par défaut"
             if fin.returncode != 0:
-                derniere = (fin.stderr.strip().splitlines() or ["?"])[-1].replace(temporaire, "…")[:200]
+                derniere = (fin.stderr.strip().splitlines() or ["?"])[-1]
+                derniere = derniere.replace(temporaire, "…").replace(str(Path.home()), "~")[:200]
                 return filtre["commande"], f"échec avec les réglages par défaut : {derniere}"
             if not any(sortie.iterdir()):
                 return filtre["commande"], "aucune image produite"
@@ -369,38 +379,51 @@ def tester_filtres(filtres, delai=120):
     return echecs
 
 
-URL_STDLIB = "https://raw.githubusercontent.com/GreycLab/gmic/v.{version}/src/gmic_stdlib.gmic"
-
-
 def version_gmic():
     """Version du moteur G'MIC de gmic-py (3.6.3 pour gmic-py 3.6.3.post1)."""
     import gmic
     return gmic.__version__
 
 
-def telecharger_stdlib(dossier):
-    """Source de la bibliothèque standard de la version installée de G'MIC,
-    depuis le dépôt de G'MIC ; retourne son chemin dans `dossier`."""
-    import urllib.request
-    chemin = Path(dossier) / "gmic_stdlib.gmic"
-    url = URL_STDLIB.format(version=version_gmic())
-    print(f"téléchargement de {url}")
-    with urllib.request.urlopen(url, timeout=60) as reponse:
-        chemin.write_bytes(reponse.read())
-    return chemin
+def stdlib_integree():
+    """Texte de la bibliothèque standard intégrée à gmic-py, celle que le
+    moteur exécute (bibliothèque de G'MIC et filtres de la communauté).
+    gmic-py ne la donne pas et le serveur de G'MIC ne garde pas les anciennes
+    versions : on la lit dans son module compilé, où G'MIC la range au format
+    `serialize` de CImg (« 1 uint8 little_endian », dimensions, taille, puis
+    un flux zlib)."""
+    import importlib.util
+    import zlib
+    module = Path(importlib.util.find_spec("gmic").origin)
+    donnees = module.read_bytes()
+    for m in re.finditer(rb"1 uint8 little_endian\n1 (\d+) 1 1 #(\d+)\n", donnees):
+        try:
+            texte = zlib.decompress(donnees[m.end():m.end() + int(m.group(2))])
+        except zlib.error:
+            continue
+        if texte.startswith(b"#@gmic"):
+            return texte.rstrip(b"\0")
+    raise RuntimeError(f"bibliothèque G'MIC introuvable dans {module}")
+
+
+def _categorie_traduite(nom):
+    """Catégorie d'une traduction (japonaise) de filtres déjà présents."""
+    return any(ord(c) >= 0x2E80 for c in nom)
 
 
 def generer_catalogue(stdlib=None, tester=True):
-    """Analyse le source de la bibliothèque standard (`stdlib`, téléchargé si
-    absent) avec `parse_gui json` (~40 s), essaie chaque filtre avec la
-    bibliothèque intégrée (`tester_filtres`, quelques minutes) et écrit le
+    """Analyse la bibliothèque standard (`stdlib`, par défaut celle intégrée à
+    gmic-py) avec `parse_gui json` (~2 min), essaie chaque filtre avec la
+    bibliothèque intégrée (`tester_filtres`, une demi-heure) et écrit le
     catalogue. Les filtres impossibles à décrire ou qui échouent sont listés
     dans `exclus`."""
     import tempfile
 
     if stdlib is None:
         with tempfile.TemporaryDirectory() as temporaire:
-            return generer_catalogue(telecharger_stdlib(temporaire), tester)
+            chemin = Path(temporaire) / f"update{version_gmic().replace('.', '')}.gmic"
+            chemin.write_bytes(stdlib_integree())
+            return generer_catalogue(chemin, tester)
     import gmic
     import numpy as np
 
@@ -413,16 +436,16 @@ def generer_catalogue(stdlib=None, tester=True):
     # dans les lignes « #@gui Nom : commande, aperçu : mode ».
     modes = {}
     for ligne in stdlib.read_text(encoding="utf-8", errors="replace").splitlines():
-        m = re.match(r"^#@gui [^:]+:\s*([a-z_0-9]+)\s*,[^:]*:\s*([*+\-.vViIx])\s*$", ligne)
+        m = re.match(r"^#@gui [^:]+:\s*([A-Za-z_0-9]+)\s*,[^:]*:\s*([*+\-.vViIx])\s*$", ligne)
         if m:
             modes[m.group(1)] = m.group(2)
     filtres, exclus = [], {}
     for categorie in analyse["categories"]:
-        if categorie["name"] in CATEGORIES_EXCLUES:
+        if categorie["name"] in CATEGORIES_EXCLUES or _categorie_traduite(categorie["name"]):
             continue
         for f in categorie["filters"]:
             commande = f.get("command", "")
-            if not re.match(r"^[a-z_][a-z_0-9]*$", commande) or commande == "_none_":
+            if not re.match(r"^[A-Za-z_][A-Za-z_0-9]*$", commande) or commande == "_none_":
                 continue
             notes = [p.get("text", "") for p in f.get("parameters", []) if p["type"] == "note"]
             try:

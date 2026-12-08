@@ -1218,8 +1218,8 @@ def ajouter_commandes_toile(sub):
     p.set_defaults(func=commande_convertir)
 
     p = sub.add_parser("catalogue-gmic", help="régénère le catalogue des filtres G'MIC")
-    p.add_argument("--stdlib", help="source de la bibliothèque standard de la version installée de G'MIC "
-                                    "(par défaut : téléchargé depuis le dépôt de G'MIC)")
+    p.add_argument("--stdlib", help="fichier de la bibliothèque standard à décrire "
+                                    "(par défaut : celle intégrée à gmic-py)")
     p.set_defaults(func=commande_catalogue_gmic)
 
     p = sub.add_parser("versions-noeuds", help="enregistre les versions des types de nœuds")

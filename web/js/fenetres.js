@@ -48,7 +48,9 @@ export function choisirType({ connexion = null } = {}) {
   }
   const rang = (categorie) => {
     const i = ORDRE_CATEGORIES.findIndex((c) => categorie === c);
-    return i >= 0 ? i : ORDRE_CATEGORIES.length + (categorie.startsWith("G'MIC") ? 0 : 1);
+    if (i >= 0) return i;
+    // filtres G'MIC, puis ceux de la communauté, puis le reste
+    return ORDRE_CATEGORIES.length + (categorie.startsWith("G'MIC ·") ? 0 : categorie.startsWith("G'MIC") ? 1 : 2);
   };
   const categories = [...new Set(types.map((t) => t.categorie))]
     .sort((a, b) => rang(a) - rang(b) || a.localeCompare(b, "fr"));
@@ -70,7 +72,7 @@ export function choisirType({ connexion = null } = {}) {
     }
     liste.replaceChildren(...categories.map((categorie) => {
       const membres = types.filter((t) => t.categorie === categorie);
-      const propre = !categorie.startsWith("G'MIC ·");
+      const propre = !/^G'MIC.* · /.test(categorie);  // les familles de filtres restent fermées
       return el("details", { class: "groupe-types", open: propre || null },
         el("summary", {}, `${categorie} `, el("span", { class: "discret" }, `(${membres.length})`)),
         membres.map(article));

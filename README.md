@@ -26,7 +26,7 @@ Une image transparente (un détourage de Venice…) arrive dans les nœuds de ca
 | Entrées | **Image** : une image de la bibliothèque, redressée (EXIF), posée sur du blanc si elle est transparente, réduite si elle est grande |
 | Séparation | **Séparation CMJN** (+ normalisation locale), **Niveaux** (découpage par intensité), **Déformation et tramage**, **Séparation en couleurs** (palette k-means ou imposée), **Normalisation par couleur** |
 | Calques | **Choisir des calques**, **Fusionner des calques** (regrouper des couleurs en moins de stylos), **Agrandir (sans IA)** (bords lisses, gratuit), **Seuil** (noir et blanc pur, avant la vectorisation d'un dessin au trait) |
-| Tracé | **Vectorisation** (AutoTrace, lignes médianes), **G-code** (taille du dessin, nettoyage, parcours optimisé), **Rendu du G-code** (aperçu de chaque encre et superposition) |
+| Tracé | **Vectorisation** (AutoTrace, lignes médianes : précision, lissage, angles, lignes droites), **Contours** (Potrace, bord des zones noires), **G-code** (taille du dessin, nettoyage, parcours optimisé), **Rendu du G-code** (aperçu de chaque encre et superposition) |
 | Venice | **Générer**, **Modifier** (avec images de référence), **Agrandir**, **Détourer** : appels payants, voir plus bas |
 | G'MIC | **les 1 123 filtres** du greffon G'MIC (ceux de GIMP, filtres de la communauté compris), et une **commande G'MIC libre** |
 
@@ -105,8 +105,9 @@ uv sync
 |---|---|
 | `gmic` (gmic-py) | filtres G'MIC, avec la bibliothèque standard et les filtres de la communauté intégrés |
 | `pyautotrace` | vectorisation AutoTrace |
+| `potracer` | contours Potrace (en Python pur) |
 | `numpy`, `pillow`, `scipy` | images, calcul, k-d tree du parcours machine |
-| `svgpathtools` | lecture des SVG d'AutoTrace, courbes de Bézier |
+| `svgpathtools` | lecture des SVG d'AutoTrace et de Potrace, courbes de Bézier |
 | `starlette`, `uvicorn` | serveur web |
 | `requests` | API Venice |
 
@@ -246,5 +247,6 @@ GNU GENERAL PUBLIC LICENSE Version 3, 29 June 2007
 
 - **G'MIC** : [gmic-py](https://gmic-py.readthedocs.io/en/latest/) - <https://gmic.eu> - <https://doi.org/10.21105/joss.06618>
 - **AutoTrace** : [AutoTrace pour Python](https://github.com/lemonyte/pyautotrace)
+- **Potrace** : [potracer, Potrace en Python](https://github.com/tatarize/potrace) - <https://potrace.sourceforge.net>
 - **svgpathtools** : [outils pour les SVG et les courbes de Bézier](https://github.com/mathandy/svgpathtools)
 - **Venice** : [API d'images](https://docs.venice.ai)

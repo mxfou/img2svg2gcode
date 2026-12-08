@@ -127,12 +127,14 @@ def rgb_de_nom(nom_fichier):
 
 
 def _vectoriser_un_fichier(args):
-    """Worker étape 5 : vectorise une image PNG en SVG via AutoTrace."""
-    fichier_entree, fichier_sortie, etiquette = args
+    """Worker étape 5 : vectorise une image PNG en SVG via AutoTrace (lignes
+    médianes). Un 4e élément facultatif donne des options d'AutoTrace
+    (`error_threshold`, `filter_iterations`…) ; sans lui, ses défauts."""
+    fichier_entree, fichier_sortie, etiquette, *options = args
     image = Image.open(fichier_entree).convert("RGB")
     donnees_bitmap = np.array(image)
     bitmap = Bitmap(donnees_bitmap)
-    vecteur = bitmap.trace(centerline=True)
+    vecteur = bitmap.trace(centerline=True, **(options[0] if options else {}))
     vecteur.save(fichier_sortie)
     print(f"vectorisé : {etiquette}")
 

@@ -1,6 +1,9 @@
-"""Nœuds de tracé : vectorisation AutoTrace, G-code et rendu du G-code."""
+"""Nœuds de tracé : vectorisation (AutoTrace, Potrace), G-code et rendu du G-code."""
 
 import os
+
+import potrace
+from PIL import Image
 
 import img_process as ip
 from moteur.execution import versions
@@ -10,23 +13,112 @@ from moteur.registre import Port, Reglage, TypeNoeud, enregistrer
 
 class Vectorisation(TypeNoeud):
     id = "autotrace"
+    version = 2
     titre = "Vectorisation (AutoTrace)"
     categorie = "Tracé"
     description = ("Suit le milieu des traits noirs (lignes médianes, mode centerline) : chaque "
-                   "calque en noir et blanc devient un tracé SVG.")
+                   "calque en noir et blanc devient un tracé SVG, un trait de stylo par trait du dessin. "
+                   "Les zones noires pleines deviennent des réseaux de lignes : pour elles, voir "
+                   "« Contours (Potrace) ».")
     entrees = (Port("images", "images", "calques"),)
     sorties = (Port("traces", "traces", "tracés"),)
+    reglages = (
+        Reglage("precision", "précision (px)", "reel", 2.0, 0.2, 10, 0.1,
+                aide="écart permis entre la courbe et le dessin : plus bas, plus fidèle mais plus de "
+                     "petits segments ; plus haut, plus lisse mais déforme"),
+        Reglage("lissage", "lissage (passes)", "entier", 4, 0, 20, 1,
+                aide="lissage du bord avant de poser les courbes : moins de passes suit les détails, "
+                     "plus de passes donne des courbes douces"),
+        Reglage("angles", "angles (°)", "reel", 100.0, 20, 180, 5,
+                aide="un angle plus fermé devient un coin net : plus haut, plus de coins ; plus bas, "
+                     "tout s'arrondit"),
+        Reglage("droites", "lignes droites (px)", "reel", 1.0, 0, 10, 0.1,
+                aide="une courbe qui s'écarte moins que cela d'une droite devient une droite"),
+    )
     fonctions = (ip._vectoriser_un_fichier,)
 
     def empreinte_extra(self, reglages, env):
         return versions("pyautotrace", "numpy", "pillow")
 
     def executer(self, ctx):
+        r = ctx.reglages
+        options = {"error_threshold": r["precision"], "filter_iterations": r["lissage"],
+                   "corner_threshold": r["angles"], "line_threshold": r["droites"]}
         calques = ctx.entrees["images"]
         print(f"vectorisation de {len(calques)} fichiers")
         executer_en_parallele(ip._vectoriser_un_fichier,
-                              [(c["chemin"], ctx.chemin(f"{c['nom']}.svg"), c["nom"]) for c in calques])
+                              [(c["chemin"], ctx.chemin(f"{c['nom']}.svg"), c["nom"], options) for c in calques])
         for c in calques:
+            ctx.ajouter("traces", f"{c['nom']}.svg", c["nom"], c["meta"])
+
+
+def _nombre_svg(x):
+    return f"{x:.3f}".rstrip("0").rstrip(".")
+
+
+def vectoriser_potrace(args):
+    """Worker : contours des zones noires d'une image (pixels plus foncés que
+    50 %) tracés par Potrace, écrits dans un SVG à la taille de l'image en
+    pixels. Toutes les courbes forment un seul chemin rempli selon la règle
+    pair-impair : les trous restent blancs. Retourne le nombre de courbes."""
+    fichier_entree, fichier_sortie, etiquette, options = args
+    with Image.open(fichier_entree) as image:
+        image = image.convert("L")
+    courbes = potrace.Bitmap(image).trace(
+        turdsize=options["taches"], alphamax=options["arrondi"],
+        opticurve=options["simplification"] > 0, opttolerance=options["simplification"])
+    n = _nombre_svg
+    morceaux = []
+    for courbe in courbes:
+        d = [f"M{n(courbe.start_point.x)} {n(courbe.start_point.y)}"]
+        for s in courbe.segments:
+            if s.is_corner:
+                d.append(f"L{n(s.c.x)} {n(s.c.y)}L{n(s.end_point.x)} {n(s.end_point.y)}")
+            else:
+                d.append(f"C{n(s.c1.x)} {n(s.c1.y)} {n(s.c2.x)} {n(s.c2.y)} "
+                         f"{n(s.end_point.x)} {n(s.end_point.y)}")
+        morceaux.append("".join(d) + "Z")
+    with open(fichier_sortie, "w", encoding="utf-8") as f:
+        f.write('<?xml version="1.0" standalone="yes"?>\n'
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="{image.width}" height="{image.height}">\n')
+        if morceaux:
+            f.write(f'<path style="fill:#000000; fill-rule:evenodd; stroke:none;" d="{"".join(morceaux)}"/>\n')
+        f.write("</svg>\n")
+    print(f"contours : {etiquette} ({len(courbes)} courbes)")
+    return len(courbes)
+
+
+class Contours(TypeNoeud):
+    id = "potrace"
+    titre = "Contours (Potrace)"
+    categorie = "Tracé"
+    description = ("Trace le bord de chaque zone noire (pixels plus foncés que 50 % : un Seuil avant "
+                   "permet de choisir) : chaque calque devient un tracé SVG aux courbes lisses. Une zone "
+                   "pleine devient son contour, et un trait du dessin ses deux bords. Pour un dessin au "
+                   "trait, voir « Vectorisation (AutoTrace) ».")
+    entrees = (Port("images", "images", "calques"),)
+    sorties = (Port("traces", "traces", "tracés"),)
+    reglages = (
+        Reglage("taches", "taches ignorées (px)", "entier", 2, 0, 10000, 1,
+                aide="les zones de moins de pixels que cela ne sont pas tracées"),
+        Reglage("arrondi", "arrondi des angles", "reel", 1.0, 0, 1.34, 0.05,
+                aide="0 : que des angles (polygones) ; 1,34 : aucun angle, tout est courbe"),
+        Reglage("simplification", "simplification", "reel", 0.2, 0, 1, 0.05,
+                aide="réunit les courbes voisines quand l'écart reste sous cette valeur ; 0 : aucune"),
+    )
+    fonctions = (vectoriser_potrace, _nombre_svg)
+
+    def empreinte_extra(self, reglages, env):
+        return versions("potracer", "pillow")
+
+    def executer(self, ctx):
+        calques = ctx.entrees["images"]
+        print(f"contours de {len(calques)} fichiers")
+        nombres = executer_en_parallele(vectoriser_potrace, [
+            (c["chemin"], ctx.chemin(f"{c['nom']}.svg"), c["nom"], dict(ctx.reglages)) for c in calques])
+        for c, nombre in zip(calques, nombres):
+            if not nombre:
+                ctx.avertir(f"{c['nom']} : aucune zone noire")
             ctx.ajouter("traces", f"{c['nom']}.svg", c["nom"], c["meta"])
 
 
@@ -164,5 +256,5 @@ class Rendu(TypeNoeud):
             ctx.ajouter("couches", f"{nom}.png", nom, {"encre": encres[nom]})
 
 
-for _type in (Vectorisation, GCode, Rendu):
+for _type in (Vectorisation, Contours, GCode, Rendu):
     enregistrer(_type())

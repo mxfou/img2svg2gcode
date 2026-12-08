@@ -474,3 +474,66 @@ def test_agrandir(tmp_path, donnees, monkeypatch):
     [calque] = sortie["sorties"]["images"]
     assert calque["meta"]["agrandissement"] == 2 and calque["meta"]["largeur_source_px"] == 60
     assert Image.open(os.path.join(sortie["dossier"], calque["fichier"])).size == (120, 80)
+
+
+def test_reglages_autotrace(tmp_path):
+    """Les réglages par défaut redonnent le tracé d'avant ; les autres le changent."""
+    import img_process as ip
+    from moteur.noeuds.trace import Vectorisation
+    image = np.full((60, 80), 255, dtype=np.uint8)
+    yy, xx = np.mgrid[:60, :80]
+    image[np.abs(np.hypot(xx - 40, yy - 30) - 20) < 1.5] = 0  # un cercle
+    image[10:12, 5:75] = 0  # une ligne
+    Image.fromarray(image, "L").save(tmp_path / "dessin.png")
+    defauts = {r.cle: r.defaut for r in Vectorisation.reglages}
+    options = {"error_threshold": defauts["precision"], "filter_iterations": defauts["lissage"],
+               "corner_threshold": defauts["angles"], "line_threshold": defauts["droites"]}
+    ip._vectoriser_un_fichier((str(tmp_path / "dessin.png"), str(tmp_path / "avant.svg"), "x"))
+    ip._vectoriser_un_fichier((str(tmp_path / "dessin.png"), str(tmp_path / "defauts.svg"), "x", options))
+    avant = (tmp_path / "avant.svg").read_bytes()
+    assert (tmp_path / "defauts.svg").read_bytes() == avant
+    for cle, valeur in (("error_threshold", 0.3), ("filter_iterations", 0), ("corner_threshold", 170.0),
+                        ("line_threshold", 0.0)):
+        ip._vectoriser_un_fichier((str(tmp_path / "dessin.png"), str(tmp_path / "autre.svg"), "x",
+                                   {**options, cle: valeur}))
+        assert (tmp_path / "autre.svg").read_bytes() != avant, cle
+
+
+def test_contours_potrace(tmp_path, donnees):
+    from moteur.noeuds.trace import vectoriser_potrace
+    import svgpathtools
+    image = np.full((40, 60), 255, dtype=np.uint8)
+    image[5:20, 10:30] = 0  # un rectangle noir…
+    image[9:14, 15:22] = 255  # … troué
+    image[30, 50] = 0  # une tache d'un pixel
+    Image.fromarray(image, "L").save(tmp_path / "zone.png")
+    options = {"taches": 2, "arrondi": 1.0, "simplification": 0.2}
+    assert vectoriser_potrace((str(tmp_path / "zone.png"), str(tmp_path / "zone.svg"), "zone", options)) == 2
+    chemins, _, attributs = svgpathtools.svg2paths2(str(tmp_path / "zone.svg"))
+    assert (attributs["width"], attributs["height"]) == ("60", "40")
+    [chemin] = chemins
+    assert len(chemin.continuous_subpaths()) == 2  # le bord et le trou, fermés
+    assert all(sous.isclosed() for sous in chemin.continuous_subpaths())
+    xmin, xmax, ymin, ymax = chemin.bbox()
+    assert (xmin, xmax, ymin, ymax) == (10, 30, 5, 20)  # en pixels, Y vers le bas
+    # sans taches ignorées, le pixel isolé est tracé ; une image blanche ne donne rien
+    assert vectoriser_potrace((str(tmp_path / "zone.png"), str(tmp_path / "z.svg"), "z", {**options, "taches": 0})) == 3
+    Image.new("L", (10, 10), 255).save(tmp_path / "blanc.png")
+    assert vectoriser_potrace((str(tmp_path / "blanc.png"), str(tmp_path / "blanc.svg"), "b", options)) == 0
+    assert "<path" not in (tmp_path / "blanc.svg").read_text()
+
+    # dans une toile, jusqu'au G-code
+    t = toile.nouvelle_toile("essai")
+    t["noeuds"] = {
+        "image": {"type": "image", "reglages": {"image": _image(donnees)}},
+        "seuil": {"type": "seuil", "entrees": {"images": [{"noeud": "image", "port": "image"}]}},
+        "potrace": {"type": "potrace", "entrees": {"images": [{"noeud": "seuil", "port": "images"}]}},
+        "gcode": {"type": "gcode", "entrees": {"traces": [{"noeud": "potrace", "port": "traces"}]}},
+    }
+    t = toile.valider(t)[0]
+    ident = donnees.creer(t)
+    execution.executer(t, donnees.dossier_toile(ident), donnees.env)
+    etats = execution.etats(t, donnees.dossier_toile(ident), donnees.env)
+    assert etats["gcode"]["etat"] == "a_jour"
+    [gcode] = etats["gcode"]["resultat"]["sorties"]["gcode"]
+    assert "G1" in open(os.path.join(etats["gcode"]["resultat"]["dossier"], gcode["fichier"])).read()

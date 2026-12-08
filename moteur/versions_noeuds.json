@@ -4,8 +4,8 @@
   "code": "7e00eaa8e149a0d2"
  },
  "autotrace": {
-  "version": 1,
-  "code": "2c19e1fbdf51c57e"
+  "version": 2,
+  "code": "c8c38b4095bb517e"
  },
  "choisir_calques": {
   "version": 1,
@@ -46,6 +46,10 @@
  "normalisation_couleurs": {
   "version": 2,
   "code": "c054bf8ee363200a"
+ },
+ "potrace": {
+  "version": 1,
+  "code": "9ea6f611ac74b6b0"
  },
  "rendu": {
   "version": 1,

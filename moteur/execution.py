@@ -9,13 +9,21 @@ est *à jour* si un résultat existe pour son empreinte actuelle.
 Exécuter un nœud recalcule d'abord ceux dont il dépend et qui ne sont pas à
 jour ; tout exécuter fait de même pour les nœuds terminaux. Les nœuds payants
 (Venice) font exception : voir `empreintes` et `planifier`.
+
+Une image transparente (un détourage de Venice…) arrive posée sur du blanc,
+le papier, dans les nœuds de calcul : sous la transparence, l'image garde
+souvent ses couleurs d'origine, que G'MIC, la séparation et AutoTrace
+verraient sinon. Les nœuds Venice la reçoivent telle quelle.
 """
 
 import hashlib
 import json
 import os
+import shutil
 import time
 from importlib import metadata
+
+from PIL import Image
 
 from moteur import registre
 from moteur import toile as mt
@@ -242,6 +250,45 @@ def _empreinte_contenu(dossier, sorties):
     return hacher(contenu)
 
 
+DOSSIER_PAPIER = ".papier"
+
+
+def _transparente(image):
+    return image.mode in ("RGBA", "LA", "PA", "RGBa", "La") or (
+        image.mode == "P" and "transparency" in image.info)
+
+
+def poser_sur_papier(entrees, type_noeud, dossier):
+    """Calques des entrées d'images dont le fichier est transparent : une
+    copie posée sur du blanc, écrite dans `dossier/.papier/`, les remplace
+    (niveaux de gris gardés). Les autres calques ne changent pas."""
+    types = {port.nom: port.type for port in type_noeud.entrees}
+    papier = os.path.join(dossier, DOSSIER_PAPIER)
+    resultat = {}
+    for port, calques in entrees.items():
+        if types.get(port) != "images":
+            resultat[port] = calques
+            continue
+        resultat[port] = []
+        for calque in calques:
+            try:
+                image = Image.open(calque["chemin"])
+            except OSError:  # pas une image lisible : le nœud le signalera
+                resultat[port].append(calque)
+                continue
+            with image:
+                if _transparente(image):
+                    gris = image.mode in ("LA", "La")
+                    fond = Image.new("RGBA", image.size, (255, 255, 255, 255))
+                    image = Image.alpha_composite(fond, image.convert("RGBA")).convert("L" if gris else "RGB")
+                    os.makedirs(papier, exist_ok=True)
+                    copie = os.path.join(papier, f"{len(os.listdir(papier))}.png")
+                    image.save(copie)
+                    calque = {**calque, "chemin": copie}
+            resultat[port].append(calque)
+    return resultat
+
+
 def executer_noeud(toile, dossier_toile, env, ident, empreintes_plan, journal=print, lectures=None,
                    confirmation=None):
     """Exécute un nœud dont les entrées sont déjà calculées ; retourne son
@@ -279,6 +326,12 @@ def executer_noeud(toile, dossier_toile, env, ident, empreintes_plan, journal=pr
         entrees.setdefault(port.nom, [])
 
     temporaire = resultats.preparer(ident)
+    if not type_noeud.payant:
+        try:
+            entrees = poser_sur_papier(entrees, type_noeud, temporaire)
+        except BaseException:
+            resultats.abandonner(temporaire)
+            raise
     ctx = registre.Contexte(ident, type_noeud, noeud["reglages"], entrees, temporaire, env, journal)
     ctx.confirmation = confirmation
     debut, chrono = _maintenant(), time.monotonic()
@@ -296,6 +349,7 @@ def executer_noeud(toile, dossier_toile, env, ident, empreintes_plan, journal=pr
         raise
     finally:
         os.chdir(repertoire)
+    shutil.rmtree(temporaire / DOSSIER_PAPIER, ignore_errors=True)
     sortie = {"format": 1, "noeud": ident, "type": type_noeud.id, "version": type_noeud.version,
               "empreinte": empreinte, "debut": debut, "fin": _maintenant(),
               "duree": round(time.monotonic() - chrono, 2),

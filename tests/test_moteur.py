@@ -364,3 +364,46 @@ def test_fusionner_des_couleurs_en_un_stylo(donnees):
     resultat = execution.etats(t, dossier, donnees.env)["fusion"]["resultat"]
     assert [c["nom"] for c in resultat["sorties"]["images"]] == ["couleur1_c81e1e", "couleur2_2828b4"]
     assert "pas de rang 5" in resultat["avertissements"][0]
+
+
+def test_transparence_posee_sur_le_papier(donnees):
+    """Une image transparente arrive dans le nœud suivant posée sur du blanc :
+    ce qui reste sous la transparence (le fond d'un détourage) n'y est plus."""
+    t = toile.nouvelle_toile("essai")
+    t["noeuds"] = {
+        "image": {"type": "image", "reglages": {"image": _image(donnees)}},
+        # noir entièrement transparent, sauf une bande rouge opaque
+        "detoure": {"type": "gmic_libre", "reglages": {
+            "commande": "fill 0 to_rgba sh 3 fill. 0 rm. fill[0] \"x<10?[200,0,0,255]:I\"",
+            "chaque_calque": True},
+            "entrees": {"images": [{"noeud": "image", "port": "image"}]}},
+        "suite": {"type": "gmic_libre", "reglages": {"commande": "+ 0", "chaque_calque": True},
+                  "entrees": {"images": [{"noeud": "detoure", "port": "images"}]}},
+    }
+    t = toile.valider(t)[0]
+    ident = donnees.creer(t)
+    execution.executer(t, donnees.dossier_toile(ident), donnees.env)
+    etats = execution.etats(t, donnees.dossier_toile(ident), donnees.env)
+
+    def lire(noeud):
+        resultat = etats[noeud]["resultat"]
+        (calque,) = resultat["sorties"]["images"]
+        return Image.open(os.path.join(resultat["dossier"], calque["fichier"]))
+
+    assert lire("detoure").mode == "RGBA"
+    suite = lire("suite")
+    pixels = np.asarray(suite)
+    assert suite.mode == "RGB" and (pixels[:, :10] == (200, 0, 0)).all() and (pixels[:, 10:] == 255).all()
+    assert not os.path.exists(os.path.join(etats["suite"]["resultat"]["dossier"], execution.DOSSIER_PAPIER))
+
+
+def test_poser_sur_papier_garde_le_gris(tmp_path):
+    Image.fromarray(np.array([[[0, 0], [0, 255]]], dtype=np.uint8), "LA").save(tmp_path / "la.png")
+    Image.new("L", (1, 2), 0).save(tmp_path / "opaque.png")
+    type_noeud = registre.type_noeud("autotrace")
+    entrees = {"images": [{"nom": "a", "chemin": str(tmp_path / "la.png")},
+                          {"nom": "b", "chemin": str(tmp_path / "opaque.png")}]}
+    (la, opaque) = execution.poser_sur_papier(entrees, type_noeud, tmp_path / "travail")["images"]
+    assert opaque["chemin"] == str(tmp_path / "opaque.png")
+    image = Image.open(la["chemin"])
+    assert image.mode == "L" and np.asarray(image).tolist() == [[255, 0]]

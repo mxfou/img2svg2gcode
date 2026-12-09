@@ -17,7 +17,7 @@ Pour traiter une couleur à part, on branche une de ses sorties : la séparation
 
 Les entrées et sorties sont typées (images, luminosité 16 bits, tracés SVG, G-code) : on ne peut brancher que des données compatibles.
 
-Une image transparente (un détourage de Venice…) arrive dans les nœuds de calcul posée sur du blanc, le papier : ce qui reste sous la transparence n'est ni filtré ni tracé. Les nœuds Venice la reçoivent telle quelle.
+Une image transparente (un détourage de Venice…) arrive dans les nœuds de calcul posée sur du blanc, le papier : ce qui reste sous la transparence n'est ni filtré ni tracé. Les nœuds Venice la reçoivent telle quelle, comme l'entrée « détourages » d'Arrière-plan, qui s'en sert de masque.
 
 ### Les nœuds
 
@@ -25,7 +25,7 @@ Une image transparente (un détourage de Venice…) arrive dans les nœuds de ca
 |---|---|
 | Entrées | **Image** : une image de la bibliothèque, redressée (EXIF), posée sur du blanc si elle est transparente, réduite si elle est grande |
 | Séparation | **Séparation CMJN** (+ normalisation locale), **Niveaux** (découpage par intensité), **Déformation et tramage**, **Séparation en couleurs** (palette k-means ou imposée), **Normalisation par couleur** |
-| Calques | **Choisir des calques**, **Fusionner des calques** (regrouper des couleurs en moins de stylos), **Agrandir (sans IA)** (bords lisses, gratuit), **Recaler sur une image** (même scène, autre cadrage : échelle et décalage trouvés par les bords, recadrée au cadre de la référence), **Seuil** (noir et blanc pur, avant la vectorisation d'un dessin au trait) |
+| Calques | **Choisir des calques**, **Fusionner des calques** (regrouper des couleurs en moins de stylos), **Agrandir (sans IA)** (bords lisses, gratuit), **Recaler sur une image** (même scène, autre cadrage : échelle et décalage trouvés par les bords, recadrée au cadre de la référence), **Arrière-plan d'un détourage** (l'original sans le sujet détouré par Venice, blanc à sa place, et le masque du sujet), **Seuil** (noir et blanc pur, avant la vectorisation d'un dessin au trait) |
 | Tracé | **Vectorisation** (AutoTrace, lignes médianes : précision, lissage, angles, lignes droites), **Contours** (Potrace, bord des zones noires), **Remplissage** (lignes, hachures, courbes de niveau ou lignes de pente dans les zones, selon la luminosité), **Taille du dessin** (une taille pour le G-code et le Remplissage), **G-code** (taille du dessin, nettoyage, parcours optimisé), **Rendu du G-code** (aperçu de chaque encre et superposition ; couleur et largeur du trait réglables pour chaque G-code reçu) |
 | Venice | **Générer**, **Modifier** (avec images de référence), **Agrandir**, **Détourer** : appels payants, voir plus bas |
 | G'MIC | **les 1 123 filtres** du greffon G'MIC (ceux de GIMP, filtres de la communauté compris), et une **commande G'MIC libre** |

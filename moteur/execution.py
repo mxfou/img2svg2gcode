@@ -13,7 +13,8 @@ jour ; tout exécuter fait de même pour les nœuds terminaux. Les nœuds payant
 Une image transparente (un détourage de Venice…) arrive posée sur du blanc,
 le papier, dans les nœuds de calcul : sous la transparence, l'image garde
 souvent ses couleurs d'origine, que G'MIC, la séparation et AutoTrace
-verraient sinon. Les nœuds Venice la reçoivent telle quelle.
+verraient sinon. Les nœuds Venice la reçoivent telle quelle, comme les
+entrées qui s'en servent de masque (`Port.transparence`).
 """
 
 import hashlib
@@ -261,12 +262,13 @@ def _transparente(image):
 def poser_sur_papier(entrees, type_noeud, dossier):
     """Calques des entrées d'images dont le fichier est transparent : une
     copie posée sur du blanc, écrite dans `dossier/.papier/`, les remplace
-    (niveaux de gris gardés). Les autres calques ne changent pas."""
-    types = {port.nom: port.type for port in type_noeud.entrees}
+    (niveaux de gris gardés). Les autres calques ne changent pas, ni ceux des
+    entrées qui veulent la transparence (`Port.transparence`)."""
+    a_poser = {port.nom for port in type_noeud.entrees if port.type == "images" and not port.transparence}
     papier = os.path.join(dossier, DOSSIER_PAPIER)
     resultat = {}
     for port, calques in entrees.items():
-        if types.get(port) != "images":
+        if port not in a_poser:
             resultat[port] = calques
             continue
         resultat[port] = []

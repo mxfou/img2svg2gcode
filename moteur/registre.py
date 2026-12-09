@@ -77,6 +77,9 @@ class Port:
     libelle: str
     multiple: bool = True     # entrée : plusieurs flèches, leurs calques se suivent
     optionnel: bool = False   # entrée : le nœud s'exécute sans flèche branchée
+    # Entrée d'images : elles arrivent avec leur transparence, au lieu d'être
+    # posées sur du blanc (un détourage qui sert de masque).
+    transparence: bool = False
     # Sortie : une partie des calques d'une autre sortie (un calque, une
     # encre), pour lui appliquer un traitement à part ; ses fichiers sont ceux
     # de l'autre sortie.

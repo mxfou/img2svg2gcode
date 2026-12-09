@@ -409,6 +409,62 @@ def test_poser_sur_papier_garde_le_gris(tmp_path):
     assert image.mode == "L" and np.asarray(image).tolist() == [[255, 0]]
 
 
+def test_arriere_plan_d_un_detourage(tmp_path, donnees):
+    from moteur.noeuds import calques
+    # détourage : un disque opaque de rayon 20 centré en (50, 40), bord doux, le reste transparent
+    yy, xx = np.mgrid[0:80, 0:100]
+    distance = np.hypot(xx - 50, yy - 40)
+    alpha = np.clip((21 - distance) * 255 / 2, 0, 255).astype(np.uint8)
+    rgba = np.dstack([np.full((80, 100, 3), 30, np.uint8), alpha])
+    Image.fromarray(rgba, "RGBA").save(tmp_path / "detoure.png")
+    sujet, ecart = calques.masque_premier_plan(tmp_path / "detoure.png", (100, 80), 50, 0)
+    assert ecart == 0 and sujet[40, 50] and sujet[40, 69] and not sujet[40, 70] and not sujet[0, 0]
+    # la marge élargit en disque ; le masque suit la taille de l'image d'origine
+    large, _ = calques.masque_premier_plan(tmp_path / "detoure.png", (100, 80), 50, 5)
+    assert large[40, 74] and not large[40, 75] and large.sum() > sujet.sum()
+    double, _ = calques.masque_premier_plan(tmp_path / "detoure.png", (200, 160), 50, 0)
+    assert double.shape == (160, 200) and abs(double.mean() - sujet.mean()) < 0.01
+    # pas transparent : pas de masque
+    Image.new("RGB", (100, 80), "white").save(tmp_path / "opaque.png")
+    assert calques.masque_premier_plan(tmp_path / "opaque.png", (100, 80), 50, 3) == (None, 0.0)
+    # 16 bits : le blanc est 65535 et le mode est gardé
+    Image.fromarray(np.full((80, 100), 1000, np.uint16)).save(tmp_path / "gris16.png")
+    fond = calques.effacer_sujet(tmp_path / "gris16.png", sujet)
+    pixels = np.asarray(fond)
+    assert fond.mode.startswith("I") and pixels[40, 50] == 65535 and pixels[0, 0] == 1000
+
+    # dans une toile : le détourage arrive transparent (pas posé sur le papier)
+    t = toile.nouvelle_toile("essai")
+    t["noeuds"] = {
+        "image": {"type": "image", "reglages": {"image": _image(donnees)}},
+        # « détourage » : opaque sur les 10 premières colonnes, transparent ailleurs
+        "detoure": {"type": "gmic_libre", "reglages": {
+            "commande": "to_rgba sh 3 fill. \"x<10?255:0\" rm.", "chaque_calque": True},
+            "entrees": {"images": [{"noeud": "image", "port": "image"}]}},
+        "fond": {"type": "arriere_plan", "reglages": {"marge": 0},
+                 "entrees": {"images": [{"noeud": "image", "port": "image"}],
+                             "premier_plan": [{"noeud": "detoure", "port": "images"}]}},
+    }
+    t = toile.valider(t)[0]
+    ident = donnees.creer(t)
+    execution.executer(t, donnees.dossier_toile(ident), donnees.env)
+    etats = execution.etats(t, donnees.dossier_toile(ident), donnees.env)
+    resultat = etats["fond"]["resultat"]
+    assert not resultat["avertissements"]
+    (fond,), (masque,) = resultat["sorties"]["images"], resultat["sorties"]["masque"]
+    original = np.asarray(Image.open(os.path.join(etats["image"]["resultat"]["dossier"],
+                                                  etats["image"]["resultat"]["sorties"]["image"][0]["fichier"])))
+    fond = np.asarray(Image.open(os.path.join(resultat["dossier"], fond["fichier"])))
+    masque = np.asarray(Image.open(os.path.join(resultat["dossier"], masque["fichier"])))
+    assert (fond[:, :10] == 255).all() and (fond[:, 10:] == original[:, 10:]).all()
+    assert (masque[:, :10] == 0).all() and (masque[:, 10:] == 255).all()
+    # autant de détourages que d'images, ou un seul
+    t["noeuds"]["fond"]["entrees"]["premier_plan"].append({"noeud": "image", "port": "image"})
+    t = toile.valider(t)[0]
+    with pytest.raises(Exception, match="1 images et 2 détourages"):
+        execution.executer(t, donnees.dossier_toile(ident), donnees.env, cible="fond")
+
+
 def test_seuil_noir_et_blanc(tmp_path, donnees):
     from moteur.noeuds.calques import seuiller
     Image.fromarray(np.array([[0, 127, 128, 255]], dtype=np.uint8), "L").save(tmp_path / "gris.png")

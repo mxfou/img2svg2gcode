@@ -339,6 +339,103 @@ class Recaler(TypeNoeud):
                             f"({ressemblance:.2f}) : vérifier le résultat")
 
 
+def masque_premier_plan(chemin, taille, seuil, marge):
+    """Zone du sujet d'un détourage à la taille `taille` de l'image
+    d'origine (tableau booléen, vrai : sujet), et l'écart de proportions
+    entre les deux images ; (None, 0) si le détourage n'est pas transparent.
+    Un pixel est du sujet s'il est opaque à `seuil` % au moins ; la zone est
+    élargie de `marge` pixels (de l'image d'origine), pour emporter le bord
+    doux du détourage."""
+    with Image.open(chemin) as image:
+        image.load()
+        if not (image.mode in ("RGBA", "LA", "PA", "RGBa", "La")
+                or (image.mode == "P" and "transparency" in image.info)):
+            return None, 0.0
+        alpha = image.convert("RGBA").getchannel("A")
+    ecart = abs(alpha.width / alpha.height / (taille[0] / taille[1]) - 1)
+    if alpha.size != tuple(taille):
+        alpha = alpha.resize(tuple(taille), Image.Resampling.BILINEAR)
+    sujet = np.asarray(alpha) >= seuil / 100 * 255
+    if marge > 0 and sujet.any():
+        # l'élargissement ne touche que le rectangle du sujet, agrandi de la marge
+        lignes, colonnes = np.flatnonzero(sujet.any(axis=1)), np.flatnonzero(sujet.any(axis=0))
+        m = math.ceil(marge)
+        y0, y1 = max(0, lignes[0] - m), min(sujet.shape[0], lignes[-1] + m + 1)
+        x0, x1 = max(0, colonnes[0] - m), min(sujet.shape[1], colonnes[-1] + m + 1)
+        sujet = sujet.copy()
+        sujet[y0:y1, x0:x1] = ndimage.distance_transform_edt(~sujet[y0:y1, x0:x1]) <= marge
+    return sujet, ecart
+
+
+def effacer_sujet(chemin, sujet):
+    """L'image d'origine avec la zone `sujet` en blanc, le papier ; les
+    niveaux de gris et les 16 bits sont gardés."""
+    with Image.open(chemin) as image:
+        image.load()
+    if image.mode == "1":
+        image = image.convert("L")
+    elif image.mode not in ("L", "RGB", "I;16", "I;16B", "I;16L", "I"):
+        image = image.convert("RGB")
+    blanc = 65535 if image.mode.startswith("I") else 255 if image.mode == "L" else (255, 255, 255)
+    image.paste(blanc, mask=Image.fromarray(sujet.astype(np.uint8) * 255, "L"))
+    return image
+
+
+class ArrierePlan(TypeNoeud):
+    id = "arriere_plan"
+    titre = "Arrière-plan d'un détourage"
+    categorie = "Calques"
+    description = ("Efface le sujet d'une image grâce à son détourage : il reste l'arrière-plan, avec du "
+                   "blanc (le papier) à la place du sujet. La sortie masque donne la zone effacée, en noir "
+                   "sur blanc. Le détourage doit arriver transparent, directement de Venice (Détourer, ou "
+                   "Générer et Modifier avec fond transparent) ; avec plusieurs images, elles vont avec les "
+                   "détourages dans l'ordre, ou toutes avec un seul.")
+    entrees = (Port("images", "images", "images d'origine"),
+               Port("premier_plan", "images", "détourages (transparents)", transparence=True))
+    sorties = (Port("images", "images", "arrière-plans"),
+               Port("masque", "images", "masques du sujet"))
+    reglages = (
+        Reglage("marge", "marge autour du sujet (px)", "entier", 3, 0, 100, 1,
+                aide="élargit la zone effacée, pour que le bord doux du détourage ne reste pas en liseré "
+                     "dans l'arrière-plan ; en pixels de l'image d'origine"),
+        Reglage("seuil", "opacité du sujet (%)", "entier", 50, 1, 100, 1,
+                aide="un pixel du détourage au moins aussi opaque est du sujet ; plus bas, les cheveux "
+                     "et les bords flous en font partie"),
+    )
+    fonctions = (masque_premier_plan, effacer_sujet)
+
+    def empreinte_extra(self, reglages, env):
+        return versions("numpy", "scipy", "pillow")
+
+    def executer(self, ctx):
+        r = ctx.reglages
+        images, detourages = ctx.entrees["images"], ctx.entrees["premier_plan"]
+        if len(detourages) not in (1, len(images)):
+            raise ValueError(f"{len(images)} images et {len(detourages)} détourages : il en faut autant, "
+                             "ou un seul pour toutes les images")
+        for k, calque in enumerate(images):
+            detourage = detourages[k if len(detourages) > 1 else 0]
+            with Image.open(calque["chemin"]) as image:
+                taille = image.size
+            sujet, ecart = masque_premier_plan(detourage["chemin"], taille, r["seuil"], r["marge"])
+            if sujet is None:
+                raise ValueError(f"{detourage['nom']} n'est pas transparent : branche le détourage de Venice "
+                                 "directement, sans autre nœud entre les deux")
+            if ecart > 0.01:
+                ctx.avertir(f"{calque['nom']} et {detourage['nom']} n'ont pas les mêmes proportions : le "
+                            "détourage ne vient sans doute pas de cette image")
+            if not sujet.any():
+                ctx.avertir(f"{detourage['nom']} : aucun pixel assez opaque, rien n'est effacé")
+            elif sujet.all():
+                ctx.avertir(f"{detourage['nom']} : aucun pixel transparent, toute l'image est effacée")
+            effacer_sujet(calque["chemin"], sujet).save(ctx.chemin(f"fond_{calque['nom']}.png"))
+            ctx.ajouter("images", f"fond_{calque['nom']}.png", calque["nom"], calque["meta"])
+            Image.fromarray(np.where(sujet, 0, 255).astype(np.uint8), "L").save(
+                ctx.chemin(f"masque_{calque['nom']}.png"))
+            ctx.ajouter("masque", f"masque_{calque['nom']}.png", calque["nom"], calque["meta"])
+            ctx.journal(f"   {calque['nom']} : sujet effacé sur {sujet.mean():.0%} de l'image")
+
+
 def seuiller(chemin, seuil, inverser):
     """Image en noir et blanc pur (mode L, 0 ou 255) et part de noir : un
     pixel dont la luminosité (de 0 à 100 %) est sous `seuil` devient noir,
@@ -389,4 +486,5 @@ enregistrer(ChoisirCalques())
 enregistrer(FusionnerCalques())
 enregistrer(Agrandir())
 enregistrer(Recaler())
+enregistrer(ArrierePlan())
 enregistrer(Seuil())

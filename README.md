@@ -26,7 +26,7 @@ Une image transparente (un détourage de Venice…) arrive dans les nœuds de ca
 | Entrées | **Image** : une image de la bibliothèque, redressée (EXIF), posée sur du blanc si elle est transparente, réduite si elle est grande |
 | Séparation | **Séparation CMJN** (+ normalisation locale), **Niveaux** (découpage par intensité), **Déformation et tramage**, **Séparation en couleurs** (palette k-means ou imposée), **Normalisation par couleur** |
 | Calques | **Choisir des calques**, **Fusionner des calques** (regrouper des couleurs en moins de stylos), **Agrandir (sans IA)** (bords lisses, gratuit), **Recaler sur une image** (même scène, autre cadrage : échelle et décalage trouvés par les bords, recadrée au cadre de la référence), **Arrière-plan d'un détourage** (l'original sans le sujet détouré par Venice, blanc à sa place, et le masque du sujet), **Seuil** (noir et blanc pur, avant la vectorisation d'un dessin au trait) |
-| Tracé | **Vectorisation** (AutoTrace, lignes médianes : précision, lissage, angles, lignes droites), **Contours** (Potrace, bord des zones noires), **Remplissage** (lignes, hachures, courbes de niveau ou lignes de pente dans les zones, selon la luminosité), **Taille du dessin** (une taille pour le G-code et le Remplissage), **G-code** (taille du dessin, nettoyage, parcours optimisé), **Rendu du G-code** (aperçu de chaque encre et superposition ; couleur et largeur du trait réglables pour chaque G-code reçu) |
+| Tracé | **Vectorisation** (AutoTrace, lignes médianes : précision, lissage, angles, lignes droites), **Contours** (Potrace, bord des zones noires), **Remplissage** (lignes, hachures, courbes de niveau ou lignes de pente dans les zones, selon la luminosité), **Taille du dessin** (une taille pour le G-code et le Remplissage), **G-code** (taille du dessin, nettoyage, parcours optimisé), **Rendu du G-code** (aperçu de chaque encre et superposition ; couleur et largeur du trait réglables pour chaque G-code reçu ; dessin SVG en mm, un calque par G-code) |
 | Venice | **Générer**, **Modifier** (avec images de référence), **Agrandir**, **Détourer** : appels payants, voir plus bas |
 | G'MIC | **les 1 123 filtres** du greffon G'MIC (ceux de GIMP, filtres de la communauté compris), et une **commande G'MIC libre** |
 
@@ -53,7 +53,7 @@ Entre deux nœuds, les images passent par des PNG 8 ou 16 bits, comme dans GIMP 
 
 **Convention de coordonnées** : par défaut, le G-code garde celle du SVG (origine en haut à gauche, Y vers le bas). Si la machine attend la convention CNC (Y vers le haut), cocher *inverser l'axe Y* : chaque Y devient `hauteur - Y`, et le fichier commence par `; axe Y inverse : origine en bas a gauche (convention CNC)`. Le rendu détecte ce commentaire et montre toujours le dessin à l'endroit.
 
-**Rendu** : un PNG par encre et la superposition (`compose.png`), d'après le G-code lui-même. Réglages : dpi (150), marge (10 mm), largeur du trait (0,5 mm), déplacements à vide en pointillés (pour juger l'optimisation du parcours).
+**Rendu** : un PNG par encre et la superposition (`compose.png`), d'après le G-code lui-même. Réglages : dpi (150), marge (10 mm), largeur du trait (0,5 mm), déplacements à vide en pointillés (pour juger l'optimisation du parcours). Il écrit aussi `dessin.svg`, à télécharger : le dessin à sa taille réelle en mm, marge comprise, avec un calque Inkscape par G-code reçu, dans l'ordre, fait d'un seul tracé de sa couleur et de sa largeur (sans les déplacements à vide).
 
 ### Exécution et cache
 

@@ -827,3 +827,45 @@ def test_rendu_couleur_et_largeur_par_gcode(donnees):
     assert encre_defaut and rouges > 2 * encre_defaut  # trait de 1,5 mm au lieu de 0,5
     assert not ((rouge.sum(axis=2) < 150)).any()  # plus de noir
     assert resultat["sorties"]["couches"][0]["meta"]["encre"]["hex"] == "#ff0000"
+
+
+def test_rendu_dessin_svg(donnees):
+    """Le Rendu écrit aussi le dessin en SVG : en mm, au cadrage du PNG, un
+    calque Inkscape par G-code dans l'ordre, chacun d'un seul tracé."""
+    import xml.etree.ElementTree as ET
+    t = toile.nouvelle_toile("essai")
+    t["noeuds"] = {
+        "image": {"type": "image", "reglages": {"image": _image(donnees)}},
+        "seuil": {"type": "seuil", "entrees": {"images": [{"noeud": "image", "port": "image"}]}},
+        "trace": {"type": "autotrace", "entrees": {"images": [{"noeud": "seuil", "port": "images"}]}},
+        "gcode": {"type": "gcode", "entrees": {"traces": [{"noeud": "trace", "port": "traces"}]}},
+        "gcode_b": {"type": "gcode", "reglages": {"taille_valeur": 100.0},
+                    "entrees": {"traces": [{"noeud": "trace", "port": "traces"}]}},
+        "rendu": {"type": "rendu", "reglages": {"styles": {"image_2": {"couleur": "#ff0000", "epaisseur": 1.5}}},
+                  "entrees": {"gcode": [{"noeud": "gcode", "port": "gcode"}, {"noeud": "gcode_b", "port": "gcode"}]}},
+    }
+    t = toile.valider(t)[0]
+    ident = donnees.creer(t)
+    execution.executer(t, donnees.dossier_toile(ident), donnees.env)
+    resultat = execution.etats(t, donnees.dossier_toile(ident), donnees.env)["rendu"]["resultat"]
+    (dessin,) = resultat["sorties"]["dessin"]
+    racine = ET.parse(os.path.join(resultat["dossier"], dessin["fichier"])).getroot()
+    svg, ink = "{http://www.w3.org/2000/svg}", "{http://www.inkscape.org/namespaces/inkscape}"
+    largeur, hauteur = float(racine.get("width")[:-2]), float(racine.get("height")[:-2])
+    assert racine.get("width").endswith("mm") and racine.get("viewBox") == f"0 0 {largeur:g} {hauteur:g}"
+    compose = Image.open(os.path.join(resultat["dossier"], "compose.png"))
+    assert compose.size == (int(largeur * 150 / 25.4), int(hauteur * 150 / 25.4))
+    calques = racine.findall(f"{svg}g")
+    assert [(g.get(f"{ink}groupmode"), g.get(f"{ink}label")) for g in calques] == [
+        ("layer", "image"), ("layer", "image_2")]
+    (noir,), (rouge,) = (g.findall(f"{svg}path") for g in calques)
+    assert (noir.get("stroke"), noir.get("stroke-width"), noir.get("fill")) == ("#000000", "0.5", "none")
+    assert (rouge.get("stroke"), rouge.get("stroke-width")) == ("#ff0000", "1.5")
+    # coordonnées dans la page, marge comprise ; le 2e dessin (100 mm de large) est plus petit
+    def points(chemin):
+        valeurs = [v for v in chemin.get("d").split() if v not in ("M", "L")]
+        return np.array(valeurs, dtype=float).reshape(-1, 2)
+    p_noir, p_rouge = points(noir), points(rouge)
+    assert p_noir[:, 0].min() >= 10 - 0.01 and p_noir[:, 0].max() <= largeur - 10 + 0.01
+    assert p_noir[:, 1].min() >= 10 - 0.01 and p_noir[:, 1].max() <= hauteur - 10 + 0.01
+    assert abs(np.ptp(p_rouge[:, 0]) - 100) < 2 and np.ptp(p_noir[:, 0]) > 150

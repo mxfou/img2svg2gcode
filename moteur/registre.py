@@ -32,6 +32,7 @@ TYPES_DONNEES = {
     "traces": "tracés (SVG)",
     "gcode": "G-code",
     "taille": "taille du dessin",
+    "dessin": "dessin SVG en mm (à télécharger)",
 }
 MOTIF_NOM_CALQUE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MOTIF_HEX = re.compile(r"^#[0-9a-f]{6}$")

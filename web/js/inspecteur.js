@@ -245,7 +245,8 @@ export function resultatsNoeud(ed, id) {
     }
     section.append(el("div", { class: "galerie" }, calques.map((c) => {
       const fichier = urlFichier(ed.id, id, r.empreinte, c.fichier);
-      const source = sortie.type === "traces" ? fichier : urlMiniature(ed.id, id, r.empreinte, c.fichier, 300);
+      const source = sortie.type === "traces" || sortie.type === "dessin" ? fichier
+        : urlMiniature(ed.id, id, r.empreinte, c.fichier, 300);
       return el("figure", {},
         el("button", { class: "vignette-resultat", title: c.nom, onclick: () => ouvrirVisionneuse({
           titre: `${type.titre} · ${c.nom}`, source: sortie.type === "luminosite" ? urlMiniature(ed.id, id, r.empreinte, c.fichier, 2000) : fichier,
@@ -253,6 +254,12 @@ export function resultatsNoeud(ed, id) {
           el("img", { src: source, alt: c.nom, loading: "lazy" })),
         el("figcaption", {}, c.meta?.encre ? pastille(c.meta.encre.hex) : null, el("span", {}, c.nom)));
     })));
+    if (sortie.type === "dessin") {
+      for (const c of calques) {
+        section.append(el("a", { class: "bouton-lien", href: `${urlFichier(ed.id, id, r.empreinte, c.fichier)}?telecharger` },
+          `Télécharger ${c.fichier}`));
+      }
+    }
   }
   return section;
 }

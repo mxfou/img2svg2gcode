@@ -227,8 +227,9 @@ export class Plan {
       for (const sortie of source ? [] : type.sorties) {
         const calques = resultat.sorties?.[sortie.nom] || [];
         if (!calques.length || sortie.type === "gcode" || sortie.type === "taille") continue;
-        source = sortie.type === "traces" ? urlFichier(this.toileId, id, resultat.empreinte, calques[0].fichier)
-                                          : urlMiniature(this.toileId, id, resultat.empreinte, calques[0].fichier, 240);
+        source = sortie.type === "traces" || sortie.type === "dessin"
+          ? urlFichier(this.toileId, id, resultat.empreinte, calques[0].fichier)
+          : urlMiniature(this.toileId, id, resultat.empreinte, calques[0].fichier, 240);
         break;
       }
     }

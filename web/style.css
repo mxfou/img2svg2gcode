@@ -21,6 +21,7 @@
   --type-traces: #e8833a;
   --type-gcode: #27ae60;
   --type-taille: #13a3a3;
+  --type-dessin: #c2185b;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -44,6 +45,7 @@
     --type-traces: #f0a060;
     --type-gcode: #4cc983;
     --type-taille: #3cc8c8;
+    --type-dessin: #e8749f;
   }
 }
 
@@ -242,6 +244,7 @@ svg.liens { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 .type-traces { --type: var(--type-traces); }
 .type-gcode { --type: var(--type-gcode); }
 .type-taille { --type: var(--type-taille); }
+.type-dessin { --type: var(--type-dessin); }
 .port:hover .connecteur { transform: scale(1.35); }
 .plan.connexion-en-cours .port:not(.compatible):not(.source) { opacity: 0.35; }
 .port.compatible .connecteur { transform: scale(1.5); box-shadow: 0 0 0 4px color-mix(in srgb, var(--type) 35%, transparent); }

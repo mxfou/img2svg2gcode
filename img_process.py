@@ -18,6 +18,7 @@ from PIL import Image, ImageChops, ImageColor, ImageDraw
 from autotrace import Bitmap
 
 import svgpathtools, json, re, shutil, hashlib
+from xml.sax.saxutils import escape
 
 
 # ---------------------------------------------------------------------------
@@ -1317,15 +1318,56 @@ COULEURS_CMJN = {
 }
 
 
+def _nombre_mm(valeur):
+    """Nombre court pour un SVG en mm : au centième, sans zéros inutiles.
+    L'arrondi au millionième d'abord efface les écarts de calcul (un Y
+    inversé puis redressé) qui feraient tomber un nombre de l'autre côté
+    d'un demi-centième."""
+    texte = f"{round(valeur, 6):.2f}".rstrip("0").rstrip(".")
+    return "0" if texte in ("", "-0") else texte
+
+
+def ecrire_svg_gcode(chemin, couches, xmin, ymin, largeur_mm, hauteur_mm, marge_mm):
+    """SVG du dessin en mm, au cadrage et dans le sens du rendu PNG : un
+    calque Inkscape par G-code, dans l'ordre de `couches` (liste de (nom,
+    "#rrggbb", largeur du trait en mm, traces)), chacun fait d'un seul tracé
+    sans remplissage. Couleur et largeur sont écrites sur le tracé lui-même
+    et les coordonnées sans transformation, pour les logiciels qui lisent
+    le SVG le plus simplement."""
+    largeur, hauteur = _nombre_mm(largeur_mm), _nombre_mm(hauteur_mm)
+    lignes = ['<?xml version="1.0" encoding="UTF-8"?>',
+              '<svg xmlns="http://www.w3.org/2000/svg" '
+              'xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" '
+              f'width="{largeur}mm" height="{hauteur}mm" viewBox="0 0 {largeur} {hauteur}">']
+    for nom, hexa, epaisseur, traces in couches:
+        morceaux, precedent = [], None
+        for x0, y0, x1, y1 in traces:
+            if precedent != (x0, y0):
+                morceaux.append(f"M {_nombre_mm(x0 - xmin + marge_mm)} {_nombre_mm(y0 - ymin + marge_mm)}")
+            morceaux.append(f"L {_nombre_mm(x1 - xmin + marge_mm)} {_nombre_mm(y1 - ymin + marge_mm)}")
+            precedent = (x1, y1)
+        nom_xml = escape(nom, {'"': "&quot;"})
+        lignes.append(f'<g id="calque-{nom_xml}" inkscape:groupmode="layer" inkscape:label="{nom_xml}">')
+        if morceaux:
+            lignes.append(f'<path id="trace-{nom_xml}" fill="none" stroke="{hexa}" '
+                          f'stroke-width="{_nombre_mm(epaisseur)}" stroke-linecap="round" '
+                          f'stroke-linejoin="round" d="{" ".join(morceaux)}"/>')
+        lignes.append("</g>")
+    lignes.append("</svg>")
+    with open(chemin, "w", encoding="utf-8") as f:
+        f.write("\n".join(lignes) + "\n")
+
+
 def rendre_gcode(entrees, chemin_sortie, dpi=150, marge_mm=10, epaisseur_trait_mm=0.5,
-                 fond="white", afficher_deplacements=False, epaisseurs=None):
+                 fond="white", afficher_deplacements=False, epaisseurs=None, chemin_svg=None):
     """
     Rendu de G-code (voir `previsualiser_gcode`) : `entrees` est la liste des
     (nom de la couleur, fichier G-code, couleur RGB). Écrit `<nom>.png` pour
     chaque couleur qui a des traits et `compose.png` dans `chemin_sortie`, et
     retourne la liste des noms rendus (vide s'il n'y a aucun trait).
     `epaisseurs` donne, par nom, une largeur de trait (mm) autre que
-    `epaisseur_trait_mm`.
+    `epaisseur_trait_mm`. `chemin_svg` : écrit aussi le dessin en SVG
+    (voir `ecrire_svg_gcode`).
     """
     couleurs = [nom for nom, _, _ in entrees]
     couleurs_rgb = {nom: rgb for nom, _, rgb in entrees}
@@ -1384,6 +1426,12 @@ def rendre_gcode(entrees, chemin_sortie, dpi=150, marge_mm=10, epaisseur_trait_m
     chemin_compose = os.path.join(chemin_sortie, "compose.png")
     compose.save(chemin_compose, compress_level=3)
     print(f"  écrit : {chemin_compose}")
+    if chemin_svg:
+        couches = [(nom, "#%02x%02x%02x" % tuple(couleurs_rgb[nom]),
+                    (epaisseurs or {}).get(nom, epaisseur_trait_mm), traces)
+                   for nom, (traces, _, _) in donnees_par_couleur.items()]
+        ecrire_svg_gcode(chemin_svg, couches, xmin, ymin, largeur_mm, hauteur_mm, marge_mm)
+        print(f"  écrit : {chemin_svg}")
 
     print("✅ prévisualisation terminée")
     return list(donnees_par_couleur)

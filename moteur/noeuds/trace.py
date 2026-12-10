@@ -252,13 +252,15 @@ class GCode(TypeNoeud):
 
 class Rendu(TypeNoeud):
     id = "rendu"
-    version = 2
+    version = 3
     titre = "Rendu du G-code"
     categorie = "Tracé"
     description = ("Dessine ce que tracera la machine : une image par encre et leur superposition, "
-                   "comme des encres qui se mélangent.")
+                   "comme des encres qui se mélangent ; et le dessin en SVG, à la taille réelle en mm, "
+                   "un calque par G-code (Inkscape, logiciel du traceur…).")
     entrees = (Port("gcode", "gcode", "G-code"),)
-    sorties = (Port("apercu", "images", "superposition"), Port("couches", "images", "une image par encre"))
+    sorties = (Port("apercu", "images", "superposition"), Port("couches", "images", "une image par encre"),
+               Port("dessin", "dessin", "dessin SVG (un calque par G-code)"))
     reglages = (
         Reglage("dpi", "résolution (dpi)", "entier", 150, 50, 600, 10),
         Reglage("marge_mm", "marge (mm)", "reel", 10.0, 0, 50, 1),
@@ -268,7 +270,7 @@ class Rendu(TypeNoeud):
                 aide="vide : la couleur de son encre (noir sans encre) et la largeur ci-dessus"),
     )
     fonctions = (ip.rendre_gcode, ip._analyser_gcode_etape8, ip._rendre_couleur_etape8, ip._parser_gcode,
-                 ip._ligne_pointillee)
+                 ip._ligne_pointillee, ip.ecrire_svg_gcode, ip._nombre_mm)
 
     def empreinte_extra(self, reglages, env):
         return versions("pillow")
@@ -290,13 +292,14 @@ class Rendu(TypeNoeud):
                 ctx.journal(f"   {calque['nom']} : {hexa}, trait de {largeur:g} mm")
             entrees.append((nom, calque["chemin"], tuple(int(hexa[i:i + 2], 16) for i in (1, 3, 5))))
         rendus = ip.rendre_gcode(entrees, str(ctx.dossier), r["dpi"], r["marge_mm"], r["epaisseur_trait_mm"],
-                                 "white", r["afficher_deplacements"], epaisseurs)
+                                 "white", r["afficher_deplacements"], epaisseurs, ctx.chemin("dessin.svg"))
         if not rendus:
             ctx.avertir("aucun trait à dessiner")
             return
         ctx.ajouter("apercu", "compose.png", "compose")
         for nom in rendus:
             ctx.ajouter("couches", f"{nom}.png", nom, {"encre": encres[nom]})
+        ctx.ajouter("dessin", "dessin.svg", "dessin")
 
 
 for _type in (Vectorisation, Contours, TailleDessin, GCode, Rendu):

@@ -254,3 +254,56 @@ def test_version_de_la_page(tmp_path):
     avant = web.version_interface(tmp_path)
     (tmp_path / "js" / "a.js").write_text("2")
     assert web.version_interface(tmp_path) != avant
+
+
+def test_modeles_enregistres_depuis_une_toile(client):
+    """Une toile enregistrée comme modèle : sans son image ni ses résultats ;
+    une nouvelle toile faite avec reçoit la sienne. Même nom : 409, sauf à
+    remplacer ; renommer et supprimer."""
+    ident = _toile(client, separation={"nombre": 3})
+    toile = client.get(f"/api/toiles/{ident}").json()["toile"]
+    toile["notes"] = {"n1": {"position": [0, 200], "taille": [200, 100], "texte": "ma recette"}}
+    toile["noeuds"]["image"]["titre"] = "la photo"
+    assert client.post("/api/modeles", json={"toile": toile, "titre": "  "}).status_code == 400
+    reponse = client.post("/api/modeles", json={"toile": toile, "titre": "Ma  recette"})
+    assert reponse.status_code == 201
+    modele = reponse.json()["id"]
+    [resume] = client.get("/api/modeles").json()
+    assert resume["id"] == modele and resume["titre"] == "Ma recette" and resume["noeuds"] == len(toile["noeuds"])
+
+    # même nom (casse comprise) : refusé, puis remplacé
+    toile["noeuds"]["separation"]["reglages"]["nombre"] = 4
+    reponse = client.post("/api/modeles", json={"toile": toile, "titre": "ma recette"})
+    assert reponse.status_code == 409 and reponse.json()["id"] == modele
+    assert client.post("/api/modeles", json={"toile": toile, "titre": "ma recette", "remplacer": True}
+                       ).json()["id"] == modele
+    assert len(client.get("/api/modeles").json()) == 1
+
+    # nouvelle toile avec une autre image : tout est repris, sauf l'image et les résultats
+    image = _image(client)["id"]
+    nouvelle = client.post("/api/toiles", json={"modele_perso": modele, "image": image}).json()["id"]
+    reponse = client.get(f"/api/toiles/{nouvelle}").json()
+    copie = reponse["toile"]
+    assert copie["noeuds"]["image"]["reglages"]["image"] == image
+    assert copie["noeuds"]["image"]["titre"] == "la photo" and copie["notes"]["n1"]["texte"] == "ma recette"
+    assert copie["noeuds"]["separation"]["reglages"]["nombre"] == 4
+    assert copie["nom"] == "pont bleu.png" and copie["revision"] == 1
+    assert {n: (v["type"], v["entrees"]) for n, v in copie["noeuds"].items()} == {
+        n: (v["type"], v["entrees"]) for n, v in toile["noeuds"].items()}
+    assert all(e["etat"] != "a_jour" for e in reponse["etats"].values())
+    # le modèle lui-même n'a pas d'image
+    sans_image = client.post("/api/toiles", json={"modele_perso": modele}).json()["id"]
+    assert not client.get(f"/api/toiles/{sans_image}").json()["toile"]["noeuds"]["image"]["reglages"].get("image")
+    assert client.post("/api/toiles", json={"modele_perso": "20990101-000000-abcdef"}).status_code == 404
+    assert client.post("/api/toiles", json={"modele_perso": "../toiles"}).status_code == 404
+
+    # renommer (pas sur le nom d'un autre), supprimer
+    autre = client.post("/api/modeles", json={"toile": toile, "titre": "Autre"}).json()["id"]
+    assert client.put(f"/api/modeles/{modele}", json={"titre": "autre"}).status_code == 409
+    assert client.put(f"/api/modeles/{modele}", json={"titre": "Recette du pont"}).status_code == 204
+    assert [m["titre"] for m in client.get("/api/modeles").json()] == ["Autre", "Recette du pont"]
+    assert client.delete(f"/api/modeles/{autre}").status_code == 204
+    assert [m["id"] for m in client.get("/api/modeles").json()] == [modele]
+    assert client.put("/api/modeles/inconnu", json={"titre": "x"}).status_code == 404
+    # modifier sans l'en-tête X-Atelier : refusé
+    assert client.delete(f"/api/modeles/{modele}", headers={"X-Atelier": ""}).status_code == 403

@@ -3,7 +3,7 @@
 import { el, notifier, dialogue, dateCourte, lireStockage, ecrireStockage, LIBELLES_EXECUTION } from "./outils.js";
 import { api } from "./api.js";
 import { modeles } from "./catalogue.js";
-import { boutonEnvoi, envoyerEtSignaler, grilleBibliotheque, choisirImage } from "./fenetres.js";
+import { boutonEnvoi, envoyerEtSignaler, grilleBibliotheque, choisirImage, demanderNomModele } from "./fenetres.js";
 
 const CLE_MODELE = "img2svg2gcode.modele";
 
@@ -31,11 +31,16 @@ function dessin(nom) {
   return modele.content;
 }
 
+// Les modèles enregistrés depuis une toile ont pour valeur « perso:<id> »
+const PREFIXE_PERSO = "perso:";
+
 async function creerToile(modele, image) {
   let corps;
   if (modele === "vide") {
     const noeuds = image ? { image: { type: "image", position: [0, 0], reglages: { image } } } : {};
     corps = { toile: { format: 1, nom: "", noeuds, notes: {}, cadres: {} }, nom: image ? "" : "nouvelle toile" };
+  } else if (modele.startsWith(PREFIXE_PERSO)) {
+    corps = { modele_perso: modele.slice(PREFIXE_PERSO.length), image };
   } else {
     corps = { modele, image };
   }
@@ -48,15 +53,50 @@ async function creerToile(modele, image) {
 }
 
 export async function afficherAccueil(racine) {
-  const liste = [...modeles(), { nom: "vide", titre: "Vide", description: DESCRIPTION_VIDE }];
-  const memorise = lireStockage(CLE_MODELE);
-  let choisi = liste.some((m) => m.nom === memorise) ? memorise : liste[0].nom;
-  const cartes = el("fieldset", { class: "choix-mode" }, el("legend", {}, "Modèle de la toile"),
-    liste.map((m) => el("label", { class: "carte-mode" },
-      el("input", { type: "radio", name: "modele", value: m.nom, checked: m.nom === choisi,
-                    onchange: () => { choisi = m.nom; ecrireStockage(CLE_MODELE, m.nom); } }),
-      dessin(m.nom),
-      el("span", { class: "texte-mode" }, el("strong", {}, m.titre), el("span", { class: "discret" }, m.description)))));
+  const integres = [...modeles(), { nom: "vide", titre: "Vide", description: DESCRIPTION_VIDE }];
+  let perso = [];
+  let choisi = lireStockage(CLE_MODELE);
+  const choisir = (valeur) => { choisi = valeur; ecrireStockage(CLE_MODELE, valeur); };
+  const radio = (valeur) => el("input", { type: "radio", name: "modele", value: valeur, checked: valeur === choisi,
+                                           onchange: () => choisir(valeur) });
+  const cartes = el("div", {});
+
+  function dessinerModeles() {
+    const valeurs = [...integres.map((m) => m.nom), ...perso.map((m) => PREFIXE_PERSO + m.id)];
+    if (!valeurs.includes(choisi)) choisi = integres[0].nom;
+    cartes.replaceChildren(
+      el("fieldset", { class: "choix-mode" }, el("legend", {}, "Modèle de la toile"),
+        integres.map((m) => el("label", { class: "carte-mode" }, radio(m.nom), dessin(m.nom),
+          el("span", { class: "texte-mode" }, el("strong", {}, m.titre), el("span", { class: "discret" }, m.description))))),
+      perso.length ? el("fieldset", { class: "choix-mode modeles-perso" }, el("legend", {}, "Mes modèles"),
+        perso.map((m) => el("label", { class: "carte-mode" }, radio(PREFIXE_PERSO + m.id),
+          el("span", { class: "texte-mode" }, el("strong", {}, m.titre),
+            el("span", { class: "actions-modele" },
+              el("button", { type: "button", class: "petit", onclick: (e) => { e.preventDefault(); renommer(m); } }, "Renommer"),
+              el("button", { type: "button", class: "petit danger", onclick: (e) => { e.preventDefault(); supprimer(m); } },
+                "Supprimer")))))) : null);
+  }
+
+  async function chargerModeles() {
+    perso = await api("/api/modeles");
+    dessinerModeles();
+  }
+
+  async function renommer(m) {
+    const titre = await demanderNomModele("Renommer le modèle", "", m.titre, "Renommer");
+    if (!titre || titre === m.titre) return;
+    try { await api(`/api/modeles/${m.id}`, { methode: "PUT", corps: { titre } }); await chargerModeles(); }
+    catch (e) { notifier(e.message, true); }
+  }
+
+  async function supprimer(m) {
+    const ok = await dialogue("Supprimer le modèle ?", `« ${m.titre} » ne sera plus proposé. Les toiles créées avec restent.`,
+      [{ libelle: "Annuler", valeur: false }, { libelle: "Supprimer", valeur: true, danger: true }]);
+    if (!ok) return;
+    try { await api(`/api/modeles/${m.id}`, { methode: "DELETE" }); await chargerModeles(); }
+    catch (e) { notifier(e.message, true); }
+  }
+  dessinerModeles();
 
   const champ = el("input", { type: "file", accept: "image/*", hidden: true });
   const zone = el("div", { class: "zone-envoi", tabindex: "0", role: "button" },
@@ -120,5 +160,5 @@ export async function afficherAccueil(racine) {
     }));
   }
 
-  await Promise.all([dessinerToiles(), dessinerBibliotheque()]).catch((e) => notifier(e.message, true));
+  await Promise.all([chargerModeles(), dessinerToiles(), dessinerBibliotheque()]).catch((e) => notifier(e.message, true));
 }

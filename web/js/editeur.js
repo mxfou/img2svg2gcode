@@ -9,7 +9,7 @@ import { $, el, notifier, dialogue, lireStockage, ecrireStockage, LIBELLES_EXECU
 import { api } from "./api.js";
 import { typeNoeud, sortiesDuNoeud, reglagesDesSorties } from "./catalogue.js";
 import { Plan, cleLien } from "./plan.js";
-import { choisirType } from "./fenetres.js";
+import { choisirType, demanderNomModele } from "./fenetres.js";
 import { contenuInspecteur, resultatsNoeud, badgeEtatNoeud } from "./inspecteur.js";
 import { confirmerPaiement } from "./venice.js";
 
@@ -659,6 +659,28 @@ export class Editeur {
                            titre: "Cadre" };
     });
     this.plan.selectionner([`cadre:${id}`]);
+  }
+
+  // --- modèle -----------------------------------------------------------------------
+  // La toile telle qu'elle est (sans résultats ni image) devient un modèle de l'accueil.
+  async enregistrerModele() {
+    const titre = await demanderNomModele("Enregistrer comme modèle",
+      "Les nœuds, leurs réglages, les flèches, les notes et les cadres sont gardés, sans les résultats ni "
+      + "l'image : sur l'accueil, chaque nouvelle toile faite avec ce modèle reçoit la sienne.",
+      this.toile.nom || "", "Enregistrer");
+    if (!titre) return;
+    const envoyer = (remplacer) => api("/api/modeles", { methode: "POST", corps: { toile: this.toile, titre, remplacer } });
+    try {
+      await envoyer(false);
+    } catch (e) {
+      if (e.statut !== 409) { notifier(e.message, true); return; }
+      const remplacer = await dialogue("Remplacer le modèle ?",
+        `Un modèle s'appelle déjà « ${titre} » : le remplacer par cette toile ?`,
+        [{ libelle: "Annuler", valeur: false }, { libelle: "Remplacer", valeur: true, danger: true }]);
+      if (!remplacer) return;
+      try { await envoyer(true); } catch (e2) { notifier(e2.message, true); return; }
+    }
+    notifier(`Modèle « ${titre} » enregistré : il est proposé sur l'accueil.`);
   }
 
   // --- menu contextuel et clavier --------------------------------------------------

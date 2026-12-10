@@ -39,6 +39,8 @@ Couleurs : Image → Séparation en couleurs → Normalisation par couleur → G
                  → Tramage (fx_ditheredbw) → Vectorisation → G-code → Rendu
 ```
 
+**Mes modèles** : « Enregistrer comme modèle » (panneau de la toile) garde ses nœuds, leurs réglages, les flèches, les notes et les cadres, sans les résultats ni l'image. Sur l'accueil, le modèle est proposé à côté de CMJN et Couleurs : la nouvelle toile reçoit l'image choisie dans chacun de ses nœuds Image. Ce qui dépend de l'image d'origine reste à revoir : les couleurs trouvées par la séparation automatique (et donc les regroupements et les styles du Rendu, rangés sous leur nom), et les nœuds Venice sont à relancer (payants). Même nom : le modèle est remplacé après confirmation ; renommer et supprimer depuis l'accueil.
+
 Entre deux nœuds, les images passent par des PNG 8 ou 16 bits, comme dans GIMP : les modèles gardent les frontières des étapes d'origine, ce qui leur fait produire exactement les mêmes fichiers que l'ancien pipeline.
 
 **Séparation CMJN** : amplitude (4,32), rayon (11 px) et lissage moyen (8,68) de `fx_normalize_local`. **Niveaux** : nombre de couches par encre (5). **Gravure** : épaisseur des traits (0,48), densité, cohérence, seuil, aire minimale… (tous les réglages de `fx_engrave`).
@@ -128,7 +130,7 @@ uv run web.py --hote "$(tailscale ip -4)"           # ouverte au tailnet
 uv run web.py --port 8766 --donnees /tmp/essai      # autre port, autres données
 ```
 
-Les **données** (toiles, bibliothèque, relevé des dépenses Venice) sont rangées dans `~/.local/share/img2svg2gcode`, hors du dépôt : un `git clean` ne peut pas effacer des images payées. `--donnees` ou `IMG2SVG2GCODE_DONNEES` en choisissent un autre.
+Les **données** (toiles, bibliothèque, modèles enregistrés, relevé des dépenses Venice) sont rangées dans `~/.local/share/img2svg2gcode`, hors du dépôt : un `git clean` ne peut pas effacer des images payées. `--donnees` ou `IMG2SVG2GCODE_DONNEES` en choisissent un autre.
 
 Après une mise à jour du serveur, une page restée ouverte le détecte et se recharge d'elle-même.
 

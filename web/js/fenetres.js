@@ -1,7 +1,7 @@
 // Fenêtres par-dessus la page : choix d'un type de nœud, choix d'une image
-// de la bibliothèque, visionneuse d'un résultat.
+// de la bibliothèque, visionneuse d'un résultat, nom d'un modèle.
 
-import { el, notifier } from "./outils.js";
+import { el, notifier, dialogue } from "./outils.js";
 import { api, envoyerImage, urlVignette } from "./api.js";
 import { tousLesTypes } from "./catalogue.js";
 
@@ -270,4 +270,21 @@ export function pipette({ source, palette = [], maximum = 12 }) {
   dessinerPalette();
   etat.textContent = "chargement de l'image…";
   return ouvrir(fond);
+}
+
+// Nom d'un modèle enregistré, demandé dans une fenêtre ; null si annulé
+export async function demanderNomModele(titre, explication, valeur, libelle) {
+  const champ = el("input", { type: "text", value: valeur, maxlength: 80, "aria-label": "nom du modèle" });
+  const attente = dialogue(titre, el("div", {}, explication ? el("p", {}, explication) : null,
+    el("label", { class: "reglage" }, "nom du modèle", champ)),
+  [{ libelle: "Annuler", valeur: false }, { libelle, valeur: true, principal: true }]);
+  champ.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") champ.closest(".dialogue")?.querySelector("button.principal")?.click();
+  });
+  champ.focus();
+  champ.select();
+  if (!await attente) return null;
+  const nom = champ.value.trim();
+  if (!nom) notifier("Il faut un nom.", true);
+  return nom || null;
 }

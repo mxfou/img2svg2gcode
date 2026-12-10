@@ -61,7 +61,7 @@ from starlette.staticfiles import StaticFiles
 
 from moteur import execution, registre
 from moteur import toile as mt
-from moteur.donnees import ConflitRevision, Donnees
+from moteur.donnees import ConflitRevision, Donnees, ModeleExistant
 from moteur.resultats import Resultats
 from moteur.venice import Venice
 from moteur.venice.catalogue import PRIX_DETOURER, TAILLES_PIXEL
@@ -578,6 +578,7 @@ async def route_toiles(request):
 
 async def route_toile_creer(request):
     """{"modele": "cmjn", "image": id, "nom": "…"} : à partir d'un modèle ;
+    {"modele_perso": id, "image": id, "nom": "…"} : d'un modèle enregistré ;
     {"toile": {...}} : copie d'une toile (sans ses résultats)."""
     donnees = request.app.state.donnees
     corps = await _corps_json(request, TAILLE_MAX_TOILE)
@@ -591,8 +592,14 @@ async def route_toile_creer(request):
             fiche = donnees.bibliotheque.fiche(image) if image else {}
             if fiche is None:
                 raise ValueError("image inconnue dans la bibliothèque")
-            nom = corps.get("nom") or fiche.get("nom") or ""
-            nouvelle = mt.instancier_modele(str(corps.get("modele") or ""), image, str(nom)[:120])
+            nom = str(corps.get("nom") or fiche.get("nom") or "")[:120]
+            if "modele_perso" in corps:
+                try:
+                    nouvelle = await run_in_threadpool(donnees.toile_depuis_modele, corps["modele_perso"], image, nom)
+                except KeyError:
+                    raise HTTPException(404, "modèle inconnu") from None
+            else:
+                nouvelle = mt.instancier_modele(str(corps.get("modele") or ""), image, nom)
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
     ident = await run_in_threadpool(donnees.creer, nouvelle)
@@ -629,6 +636,49 @@ async def route_toile_enregistrer(request):
         raise HTTPException(400, str(e)) from None
     etats = await run_in_threadpool(etats_pour_la_page, donnees, ident, toile)
     return JSONResponse({"revision": toile["revision"], "etats": etats})
+
+
+async def route_modeles(request):
+    """Modèles enregistrés depuis une toile (ceux du dépôt sont dans le catalogue)."""
+    return JSONResponse(await run_in_threadpool(request.app.state.donnees.lister_modeles))
+
+
+async def route_modele_enregistrer(request):
+    """{"toile": {...}, "titre": "…", "remplacer": false} : 201 {"id"} ; 409
+    {"erreur", "id"} si un modèle porte déjà ce nom et `remplacer` est faux."""
+    donnees = request.app.state.donnees
+    corps = await _corps_json(request, TAILLE_MAX_TOILE)
+    try:
+        ident = await run_in_threadpool(donnees.enregistrer_modele, corps.get("toile"), corps.get("titre"),
+                                        corps.get("remplacer") is True)
+    except ModeleExistant as e:
+        return JSONResponse({"erreur": str(e), "id": e.ident}, status_code=409)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return JSONResponse({"id": ident}, status_code=201)
+
+
+async def route_modele_renommer(request):
+    """{"titre": "…"} ; 409 si un autre modèle porte déjà ce nom."""
+    donnees = request.app.state.donnees
+    corps = await _corps_json(request)
+    try:
+        await run_in_threadpool(donnees.renommer_modele, request.path_params["modele"], corps.get("titre"))
+    except KeyError:
+        raise HTTPException(404, "modèle inconnu") from None
+    except ModeleExistant as e:
+        return JSONResponse({"erreur": str(e), "id": e.ident}, status_code=409)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return Response(status_code=204)
+
+
+async def route_modele_supprimer(request):
+    try:
+        await run_in_threadpool(request.app.state.donnees.supprimer_modele, request.path_params["modele"])
+    except KeyError:
+        raise HTTPException(404, "modèle inconnu") from None
+    return Response(status_code=204)
 
 
 async def route_toile_supprimer(request):
@@ -949,6 +999,10 @@ def creer_app(dossier_donnees=None, local=False, hotes=None, venice=None):
         Route(f"/api/toiles/{t}", route_toile, methods=["GET"]),
         Route(f"/api/toiles/{t}", route_toile_enregistrer, methods=["PUT"]),
         Route(f"/api/toiles/{t}", route_toile_supprimer, methods=["DELETE"]),
+        Route("/api/modeles", route_modeles, methods=["GET"]),
+        Route("/api/modeles", route_modele_enregistrer, methods=["POST"]),
+        Route("/api/modeles/{modele:str}", route_modele_renommer, methods=["PUT"]),
+        Route("/api/modeles/{modele:str}", route_modele_supprimer, methods=["DELETE"]),
         Route("/api/venice", route_venice),
         Route(f"/api/toiles/{t}/executer", route_executer, methods=["POST"]),
         Route(f"/api/toiles/{t}/annuler", route_annuler, methods=["POST"]),

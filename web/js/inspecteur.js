@@ -44,6 +44,7 @@ function panneauToile(ed) {
     el("h2", {}, "Toile"),
     el("label", { class: "reglage" }, "nom", nom),
     ed.blocExecution(),
+    el("div", { class: "actions" }, el("button", { onclick: () => ed.enregistrerModele() }, "Enregistrer comme modèle…")),
     el("details", { class: "section", open: true },
       el("summary", {}, "Journal ",
         el("a", { href: `/api/toiles/${ed.id}/journal.txt`, target: "_blank", class: "discret" }, "(fichier complet)")),

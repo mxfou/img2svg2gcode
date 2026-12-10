@@ -216,6 +216,31 @@ def modeles():
     return liste
 
 
+def modele_depuis_toile(toile):
+    """Toile prête à servir de modèle : ses nœuds, flèches, notes et cadres,
+    sans nom ni l'image de ses nœuds Image (celle de chaque nouvelle toile)."""
+    toile = valider(toile, strict=False)[0]
+    modele = {"format": FORMAT, "revision": 0, "nom": "", "noeuds": toile["noeuds"],
+              "notes": toile["notes"], "cadres": toile["cadres"]}
+    for noeud in modele["noeuds"].values():
+        if noeud["type"] == "image":
+            noeud["reglages"].pop("image", None)
+    return valider(modele, strict=False)[0]
+
+
+def toile_depuis_modele(modele, image="", nom_toile=""):
+    """Nouvelle toile d'après un modèle enregistré (`modele_depuis_toile`) :
+    `image` (identifiant dans la bibliothèque) va dans chaque nœud Image."""
+    toile = copy.deepcopy(modele)
+    toile.update(revision=0, nom=nom_toile)
+    toile.pop("cree", None)
+    for noeud in toile["noeuds"].values():
+        if noeud["type"] == "image" and image:
+            noeud["reglages"]["image"] = image
+    # un modèle ancien peut avoir des réglages retirés depuis : ils sont ignorés
+    return valider(toile, strict=False)[0]
+
+
 def instancier_modele(nom, image="", nom_toile="", reglages=None):
     """
     Nouvelle toile à partir du modèle `nom`. `image` (identifiant dans la

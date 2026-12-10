@@ -84,9 +84,11 @@ export function formulaireVenice(ed, id, type) {
     el("p", { class: "discret" }, "chargement du catalogue Venice…"));
   let venice = null;
   const reglage = (cle) => type.reglages.find((r) => r.cle === cle);
+  // undefined pour un réglage que ce nœud n'a pas (« Modifier » n'a pas de
+  // qualité : le prix d'une résolution prend alors la qualité par défaut)
   const valeur = (cle) => {
     const v = ed.toile.noeuds[id]?.reglages?.[cle];
-    return v === undefined ? reglage(cle).defaut : v;
+    return v === undefined ? reglage(cle)?.defaut : v;
   };
   const changer = (valeurs) => {
     ed.changerReglages(id, valeurs);

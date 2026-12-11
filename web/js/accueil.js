@@ -4,6 +4,7 @@ import { el, notifier, dialogue, dateCourte, lireStockage, ecrireStockage, LIBEL
 import { api } from "./api.js";
 import { modeles } from "./catalogue.js";
 import { boutonEnvoi, envoyerEtSignaler, grilleBibliotheque, choisirImage, demanderNomModele } from "./fenetres.js";
+import { creditEnBref } from "./venice.js";
 
 const CLE_MODELE = "img2svg2gcode.modele";
 
@@ -64,7 +65,8 @@ export async function afficherAccueil(racine) {
   function dessinerModeles() {
     const valeurs = [...integres.map((m) => m.nom), ...perso.map((m) => PREFIXE_PERSO + m.id)];
     if (!valeurs.includes(choisi)) choisi = integres[0].nom;
-    cartes.replaceChildren(
+    // replaceChildren écrirait « null » en texte : le fieldset vide est retiré avant
+    cartes.replaceChildren(...[
       el("fieldset", { class: "choix-mode" }, el("legend", {}, "Modèle de la toile"),
         integres.map((m) => el("label", { class: "carte-mode" }, radio(m.nom), dessin(m.nom),
           el("span", { class: "texte-mode" }, el("strong", {}, m.titre), el("span", { class: "discret" }, m.description))))),
@@ -74,7 +76,7 @@ export async function afficherAccueil(racine) {
             el("span", { class: "actions-modele" },
               el("button", { type: "button", class: "petit", onclick: (e) => { e.preventDefault(); renommer(m); } }, "Renommer"),
               el("button", { type: "button", class: "petit danger", onclick: (e) => { e.preventDefault(); supprimer(m); } },
-                "Supprimer")))))) : null);
+                "Supprimer")))))) : null].filter(Boolean));
   }
 
   async function chargerModeles() {
@@ -160,5 +162,21 @@ export async function afficherAccueil(racine) {
     }));
   }
 
+  afficherCredit();
   await Promise.all([chargerModeles(), dessinerToiles(), dessinerBibliotheque()]).catch((e) => notifier(e.message, true));
+}
+
+// Crédit Venice restant, dans la barre du haut (rien sans clé d'API)
+async function afficherCredit() {
+  const zone = document.getElementById("credit-venice");
+  try {
+    const credit = await creditEnBref();
+    zone.hidden = !credit;
+    if (credit) {
+      zone.textContent = credit.texte;
+      zone.title = credit.detail;
+    }
+  } catch {
+    zone.hidden = true;
+  }
 }

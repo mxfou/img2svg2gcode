@@ -60,7 +60,9 @@ class FauxVenice:
         return ["Anime"]
 
     def get_rate_limits(self):
-        return SimpleNamespace(diem=self.diem)
+        if self.diem is None:
+            raise ConnectionError("Venice injoignable")
+        return SimpleNamespace(diem=self.diem, usd=12.5, next_epoch="2026-12-12T00:00:00.000Z")
 
     def generate_images(self, **kw):
         self.appels.append(("generer", kw))
@@ -305,6 +307,18 @@ def test_confirmation_par_la_page_et_cle_jamais_transmise(client, faux, monkeypa
     assert [d["noeud"] for d in depenses] == ["detourer", "detourer"]
 
 
+def test_credit_venice(client, faux):
+    compte = client.get("/api/venice/compte").json()
+    assert compte == {"disponible": True, "diem": 3.25, "usd": 12.5, "renouvellement_diem": "2026-12-12T00:00:00.000Z",
+                      "reserve_diem": 0.5, "depense_jour": 0, "plafond_jour": 2.0}
+    assert "generation" not in compte and faux.appels == []
+    venice = client.get("/api/venice").json()
+    assert {k: venice[k] for k in compte} == compte and venice["generation_defaut"] == "pix"
+    faux.diem = None  # soldes illisibles : le reste s'affiche quand même
+    compte = client.get("/api/venice/compte").json()
+    assert compte["disponible"] and compte["diem"] is None and compte["usd"] is None and compte["depense_jour"] == 0
+
+
 def test_venice_sans_cle(tmp_path, monkeypatch):
     from moteur.venice import client as module_client
     monkeypatch.delenv("VENICE_API_KEY", raising=False)
@@ -312,4 +326,6 @@ def test_venice_sans_cle(tmp_path, monkeypatch):
     monkeypatch.setattr(module_client, "_client", None)
     with TestClient(web.creer_app(tmp_path / "donnees", local=True), headers=ENTETES) as c:
         etat = c.get("/api/venice").json()
+        compte = c.get("/api/venice/compte").json()
     assert etat["disponible"] is False and "absente" in etat["erreur"]
+    assert compte == etat

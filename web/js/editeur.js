@@ -11,7 +11,7 @@ import { typeNoeud, sortiesDuNoeud, reglagesDesSorties } from "./catalogue.js";
 import { Plan, cleLien } from "./plan.js";
 import { choisirType, demanderNomModele } from "./fenetres.js";
 import { contenuInspecteur, resultatsNoeud, badgeEtatNoeud } from "./inspecteur.js";
-import { confirmerPaiement } from "./venice.js";
+import { confirmerPaiement, ligneCompteVenice, oublierCompte } from "./venice.js";
 
 const HISTORIQUE_MAX = 100;
 const CLE_PRESSE_PAPIERS = "img2svg2gcode.presse_papiers";
@@ -370,9 +370,11 @@ export class Editeur {
     }
     let changement = false;
     if ("execution" in message) {
+      const etaitActif = this.actif;
       this.execution = message.execution;
       this.position = message.position;
       changement = true;
+      if (etaitActif && !this.actif) this.calculFini();
     }
     if (message.etats) {
       this.etats = message.etats;
@@ -386,6 +388,13 @@ export class Editeur {
   }
 
   // --- exécution --------------------------------------------------------------------
+  // Un calcul a pu payer Venice : crédit affiché à relire
+  calculFini() {
+    oublierCompte();
+    const ligne = this.inspecteur.querySelector("[data-compte-venice]");
+    if (ligne) ligne.replaceWith(ligneCompteVenice(true));
+  }
+
   // Des appels payants sans confirmation : le serveur répond 409 avec leur
   // coût ; on le fait confirmer, puis on redemande avec les confirmations.
   async executer(noeud = null, forcer = false, confirmations = undefined) {

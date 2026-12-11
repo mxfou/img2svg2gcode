@@ -8,14 +8,32 @@ import { controleReglage } from "./formulaires.js";
 
 let etatVenice = null;
 let dateEtat = 0;
+let compteVenice = null;
+let dateCompte = 0;
 
-// État de Venice (clé, quota, dépense du jour, modèles), gardé une minute
+// État de Venice (clé, crédit, dépense du jour, modèles), gardé une minute
 export async function chargerVenice(rafraichir = false) {
   if (!etatVenice || rafraichir || Date.now() - dateEtat > 60_000) {
     etatVenice = await api("/api/venice");
     dateEtat = Date.now();
   }
   return etatVenice;
+}
+
+// Crédit restant chez Venice seul (sans les modèles), gardé 30 secondes
+export async function chargerCompte(rafraichir = false) {
+  if (!compteVenice || rafraichir || Date.now() - dateCompte > 30_000) {
+    const promesse = api("/api/venice/compte");
+    compteVenice = promesse;
+    dateCompte = Date.now();
+    promesse.catch(() => { if (compteVenice === promesse) compteVenice = null; });
+  }
+  return compteVenice;
+}
+
+// Après un calcul ou un paiement : crédit et dépense à relire
+export function oublierCompte() {
+  dateEtat = dateCompte = 0;
 }
 
 // 0,03 · 0,026 · 0,29 : trois décimales sous 0,1 $ seulement si la dernière compte
@@ -67,14 +85,50 @@ function liste(libelle, valeur, options, changer, aide = "") {
   return el("div", { class: "reglage" }, el("label", {}, libelle), aide ? el("small", { class: "discret" }, aide) : null, select);
 }
 
+const connu = (x) => x !== null && x !== undefined;
+const diem = (x) => `${x.toFixed(2).replace(".", ",")} DIEM`;
+
+// Heure locale du prochain renouvellement des DIEM (« 01:00 »), ou ""
+function heureRenouvellement(compte) {
+  const date = compte.renouvellement_diem ? new Date(compte.renouvellement_diem) : null;
+  return date && !Number.isNaN(date.getTime())
+    ? date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : "";
+}
+
+// Crédit restant : les DIEM du jour (1 DIEM = 1 $, renouvelés chaque jour)
+// et le crédit payant en dollars, qui ne se renouvelle pas
+function texteCredit(compte) {
+  if (!connu(compte.diem)) return "crédit Venice illisible pour l'instant";
+  const heure = heureRenouvellement(compte);
+  return `crédit Venice : ${diem(compte.diem)} pour aujourd'hui${heure ? ` (renouvelés à ${heure})` : ""}`
+    + (connu(compte.usd) ? ` · ${dollars(compte.usd)} de crédit payant` : "");
+}
+
 function compte(venice) {
-  const morceaux = [];
-  if (venice.diem !== null && venice.diem !== undefined) morceaux.push(`quota Venice : ${venice.diem.toFixed(2).replace(".", ",")} DIEM restants`);
+  const morceaux = [texteCredit(venice)];
   if (venice.depense_jour !== undefined) {
     morceaux.push(`dépensé aujourd'hui : ${dollars(venice.depense_jour)}`
       + (venice.plafond_jour >= 0 ? ` sur ${dollars(venice.plafond_jour)} autorisés` : ""));
   }
   return el("p", { class: "discret compte-venice" }, morceaux.join(" · "));
+}
+
+// Ligne du crédit et de la dépense du jour, remplie dès qu'ils sont lus ;
+// vide sans clé d'API
+export function ligneCompteVenice(rafraichir = false) {
+  const ligne = el("div", { dataset: { compteVenice: "1" } });
+  chargerCompte(rafraichir).then((c) => { if (c.disponible) ligne.replaceChildren(compte(c)); }).catch(() => {});
+  return ligne;
+}
+
+// Crédit en bref pour l'en-tête de l'accueil (« Venice : 3,31 DIEM · 12,50 $ »),
+// le détail en info-bulle ; null sans clé d'API
+export async function creditEnBref() {
+  const c = await chargerCompte(true);
+  if (!c.disponible) return null;
+  if (!connu(c.diem)) return { texte: "Venice : crédit illisible", detail: texteCredit(c) };
+  return { texte: `Venice : ${diem(c.diem)}${connu(c.usd) && c.usd > 0 ? ` · ${dollars(c.usd)}` : ""}`,
+           detail: compte(c).textContent };
 }
 
 // Section « Réglages » d'un nœud Venice ; se redessine à chaque changement
@@ -219,6 +273,6 @@ export async function confirmerPaiement({ noeuds, depense_jour: depense, plafond
   const boutons = erreurs.length ? [{ libelle: "Fermer", valeur: false, principal: true }]
     : [{ libelle: "Annuler", valeur: false }, { libelle: `Payer et lancer (${dollars(total)})`, valeur: true, principal: true }];
   if (!(await dialogue("Appels payants", contenu, boutons))) return null;
-  chargerVenice(true).catch(() => {});  // dépense du jour à rafraîchir
+  oublierCompte();  // crédit et dépense du jour à relire
   return Object.fromEntries(noeuds.map((n) => [n.noeud, { reglages: n.reglages, plafond: n.cout }]));
 }

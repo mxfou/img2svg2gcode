@@ -118,6 +118,7 @@ textarea.commande { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, mon
 }
 .logo { font-weight: 700; font-size: 1.1rem; text-decoration: none; color: var(--texte); }
 .sous-titre { color: var(--discret); font-size: 0.87rem; }
+.credit-venice { margin-left: auto; color: var(--discret); font-size: 0.87rem; white-space: nowrap; }
 body.mode-toile .barre { display: none; }
 .accueil { padding: 1.2rem 16px; max-width: 1400px; margin: 0 auto; display: flex; flex-direction: column; gap: 1.8rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.6rem 0; }

@@ -100,13 +100,20 @@ class Venice:
         except CleManquante:
             return False
 
-    def quota(self):
-        """DIEM restants aujourd'hui chez Venice, ou None si illisible."""
+    def soldes(self):
+        """Soldes du compte chez Venice (`VeniceRateLimits` : DIEM restants
+        aujourd'hui, crédit en dollars, prochain renouvellement des DIEM),
+        ou None si illisibles. Appel réseau gratuit."""
         try:
-            return self.fabrique().get_rate_limits().diem
+            return self.fabrique().get_rate_limits()
         except Exception as exc:  # noqa: BLE001 — affichage seulement
             log.warning("quota Venice illisible (%s)", type(exc).__name__)
             return None
+
+    def quota(self):
+        """DIEM restants aujourd'hui chez Venice, ou None si illisible."""
+        soldes = self.soldes()
+        return None if soldes is None else soldes.diem
 
     def _verifier_quota(self, cout):
         if self.reserve_diem < 0:

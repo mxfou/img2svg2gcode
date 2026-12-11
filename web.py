@@ -753,17 +753,43 @@ async def route_executer(request):
     return JSONResponse({"execution": calculs.lire(ident), "position": calculs.position(ident)}, status_code=202)
 
 
+VENICE_ABSENT = {"disponible": False, "erreur": "Clé d'API Venice absente du serveur : dépose-la dans "
+                                                "~/.config/img2svg2gcode/venice.env."}
+
+
+def _compte_venice(venice):
+    """Crédit restant chez Venice (DIEM du jour et leur renouvellement,
+    dollars) et dépense du jour notée ici ; soldes à None si illisibles."""
+    soldes = venice.soldes()
+    return {"disponible": True,
+            "diem": None if soldes is None else soldes.diem,
+            "usd": None if soldes is None else soldes.usd,
+            "renouvellement_diem": None if soldes is None else soldes.next_epoch,
+            "reserve_diem": venice.reserve_diem,
+            "depense_jour": round(venice.depenses.du_jour(), 4), "plafond_jour": venice.depenses.plafond_jour}
+
+
+async def route_venice_compte(request):
+    """Crédit Venice seul, pour l'en-tête de l'accueil et le panneau de la
+    toile (sans le catalogue des modèles)."""
+    venice = request.app.state.donnees.env.venice
+
+    def lire():
+        if venice is None or not venice.disponible():
+            return VENICE_ABSENT
+        return _compte_venice(venice)
+    return JSONResponse(await run_in_threadpool(lire), headers={"Cache-Control": "no-store"})
+
+
 async def route_venice(request):
-    """Accès à Venice : clé configurée, quota et dépense du jour, modèles
+    """Accès à Venice : clé configurée, crédit et dépense du jour, modèles
     (avec leurs formats et leurs tarifs) pour les formulaires des nœuds."""
     venice = request.app.state.donnees.env.venice
 
     def lire():
         if venice is None or not venice.disponible():
-            return {"disponible": False, "erreur": "Clé d'API Venice absente du serveur : dépose-la dans "
-                                                   "~/.config/img2svg2gcode/venice.env."}
-        etat = {"disponible": True, "diem": venice.quota(), "reserve_diem": venice.reserve_diem,
-                "depense_jour": round(venice.depenses.du_jour(), 4), "plafond_jour": venice.depenses.plafond_jour}
+            return VENICE_ABSENT
+        etat = _compte_venice(venice)
         cat = venice.catalogue
         try:
             etat.update(generation=[m.en_json() for m in cat.modeles("image")],
@@ -1004,6 +1030,7 @@ def creer_app(dossier_donnees=None, local=False, hotes=None, venice=None):
         Route("/api/modeles/{modele:str}", route_modele_renommer, methods=["PUT"]),
         Route("/api/modeles/{modele:str}", route_modele_supprimer, methods=["DELETE"]),
         Route("/api/venice", route_venice),
+        Route("/api/venice/compte", route_venice_compte),
         Route(f"/api/toiles/{t}/executer", route_executer, methods=["POST"]),
         Route(f"/api/toiles/{t}/annuler", route_annuler, methods=["POST"]),
         Route(f"/api/toiles/{t}/evenements", route_evenements),

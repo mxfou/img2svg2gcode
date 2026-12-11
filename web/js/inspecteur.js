@@ -7,7 +7,7 @@ import { urlFichier, urlMiniature, urlVignette } from "./api.js";
 import { typeNoeud, valeurReglage, libelleTypeDonnees, sortiesDuNoeud } from "./catalogue.js";
 import { controleReglage } from "./formulaires.js";
 import { choisirImage, ouvrirVisionneuse, pipette } from "./fenetres.js";
-import { formulaireVenice, dollars } from "./venice.js";
+import { formulaireVenice, dollars, ligneCompteVenice } from "./venice.js";
 
 const LIBELLES_ETAT = { a_jour: "à jour", perime: "périmé", jamais: "jamais calculé", incomplet: "incomplet" };
 const COULEURS_NOTES = ["#fff3b0", "#ffd6e0", "#cfe8ff", "#d4f5d0", "#e9e4dc"];
@@ -44,6 +44,7 @@ function panneauToile(ed) {
     el("h2", {}, "Toile"),
     el("label", { class: "reglage" }, "nom", nom),
     ed.blocExecution(),
+    ligneCompteVenice(),
     el("div", { class: "actions" }, el("button", { onclick: () => ed.enregistrerModele() }, "Enregistrer comme modèle…")),
     el("details", { class: "section", open: true },
       el("summary", {}, "Journal ",

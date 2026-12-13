@@ -137,12 +137,15 @@ def test_catalogue(client):
 
 
 # --- exécution ------------------------------------------------------------------
-def test_execution_complete(client):
+def test_execution_complete(client, capfd):
     ident = _toile(client, separation={"palette": ["#c81e1e", "#2828b4"]}, gcode={"taille_valeur": 60.0})
     assert client.post(f"/api/toiles/{ident}/executer", json={}).status_code == 202
     assert client.post(f"/api/toiles/{ident}/executer", json={}).status_code == 409
     execution = _attendre(client, ident)
     assert execution["etat"] == "termine", client.get(f"/api/toiles/{ident}/journal.txt").text
+    # chaque nœud est passé par le lanceur, sans retomber sur un nouveau Python
+    assert client.app.state.calculs.lanceur.pid is not None
+    assert "lanceur indisponible" not in capfd.readouterr().err
     assert execution["faits"] == execution["plan"] and len(execution["plan"]) == 8
     donnees = client.get(f"/api/toiles/{ident}").json()
     assert {e["etat"] for e in donnees["etats"].values()} == {"a_jour"}
@@ -227,6 +230,73 @@ def test_arret_exterieur_marque_interrompu(client):
         time.sleep(0.1)
     os.killpg(calculs.processus[ident].pid, signal.SIGTERM)
     assert _attendre(client, ident)["etat"] == "interrompu"
+
+
+def _toile_simple(client):
+    """Toile Image → commande G'MIC libre (un petit calcul de deux nœuds)."""
+    image = _image(client)["id"]
+    noeuds = {"image": {"type": "image", "position": [0, 0], "reglages": {"image": image}},
+              "libre": {"type": "gmic_libre", "position": [300, 0], "reglages": {"commande": "negate"},
+                        "entrees": {"images": [{"noeud": "image", "port": "image"}]}}}
+    return client.post("/api/toiles", json={"toile": {"format": 1, "nom": "simple", "noeuds": noeuds}}).json()["id"]
+
+
+def test_lanceur_garde_le_moteur_charge(client):
+    """Les nœuds sont des copies d'un même lanceur, gardé d'un calcul à l'autre."""
+    ident = _toile_simple(client)
+    lanceur = client.app.state.calculs.lanceur
+    assert lanceur is not None and lanceur.pid is None  # démarré au premier nœud seulement
+    client.post(f"/api/toiles/{ident}/executer", json={})
+    assert _attendre(client, ident)["etat"] == "termine"
+    premier = lanceur.pid
+    assert premier is not None
+    journal = client.get(f"/api/toiles/{ident}/journal.txt").text
+    assert journal.count("terminé en") == 2
+    client.post(f"/api/toiles/{ident}/executer", json={"noeud": "libre", "forcer": True})
+    assert _attendre(client, ident)["etat"] == "termine" and lanceur.pid == premier
+
+
+def test_lanceur_arrete_en_plein_calcul(client):
+    """Lanceur tué (mémoire, plantage) : son nœud en cours est arrêté, le
+    calcul est interrompu, et le calcul suivant relance un lanceur."""
+    ident = _toile_lente(client)
+    calculs = client.app.state.calculs
+    for _ in range(50):
+        if ident in calculs.processus:
+            break
+        time.sleep(0.1)
+    noeud, premier = calculs.processus[ident].pid, calculs.lanceur.pid
+    os.kill(premier, signal.SIGKILL)
+    assert _attendre(client, ident)["etat"] == "interrompu"
+    for _ in range(50):  # plus rien dans le groupe du nœud (sleep compris)
+        try:
+            os.killpg(noeud, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("nœud encore en vie")
+    simple = _toile_simple(client)
+    client.post(f"/api/toiles/{simple}/executer", json={})
+    assert _attendre(client, simple)["etat"] == "termine"
+    assert calculs.lanceur.pid not in (None, premier)
+
+
+def test_sans_lanceur(tmp_path, monkeypatch):
+    """Sans lanceur (désactivé, ou qui ne démarre pas) : un nouveau Python par nœud."""
+    monkeypatch.setenv("IMG2SVG2GCODE_LANCEUR", "0")
+    with TestClient(web.creer_app(tmp_path / "a", local=True), headers=ENTETES) as c:
+        assert c.app.state.calculs.lanceur is None
+        ident = _toile_simple(c)
+        c.post(f"/api/toiles/{ident}/executer", json={})
+        assert _attendre(c, ident)["etat"] == "termine"
+    monkeypatch.delenv("IMG2SVG2GCODE_LANCEUR")
+    with TestClient(web.creer_app(tmp_path / "b", local=True), headers=ENTETES) as c:
+        c.app.state.calculs.lanceur.python = str(tmp_path / "python-absent")
+        ident = _toile_simple(c)
+        c.post(f"/api/toiles/{ident}/executer", json={})
+        assert _attendre(c, ident)["etat"] == "termine"
+        assert c.get(f"/api/toiles/{ident}/journal.txt").text.count("terminé en") == 2
 
 
 def test_calcul_en_cours_au_demarrage_marque_interrompu(tmp_path):

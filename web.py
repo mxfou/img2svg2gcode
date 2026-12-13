@@ -14,7 +14,11 @@ Les données (toiles et bibliothèque d'images) sont rangées par défaut dans
 Les calculs passent par une file d'attente et sont exécutés un par un (un
 nœud occupe déjà tous les cœurs). Chaque nœud tourne dans son propre
 processus (`cli.py noeud`), dans son groupe de processus : on peut l'annuler
-proprement, et un plantage ne fait pas tomber le serveur.
+proprement, et un plantage ne fait pas tomber le serveur. Ces processus
+sont des copies d'un lanceur qui a chargé le moteur une fois pour toutes
+(`moteur/lanceur.py`) : un nœud démarre en quelques millisecondes au lieu
+d'environ 1,5 s. `IMG2SVG2GCODE_LANCEUR=0` revient à un nouveau Python par
+nœud, comme le fait aussi le serveur si le lanceur ne démarre pas.
 
 Les nœuds payants (Venice) font exception : ils tournent dans le serveur
 (les processus de calcul ne voient jamais la clé d'API), seulement après
@@ -62,6 +66,7 @@ from starlette.staticfiles import StaticFiles
 from moteur import execution, registre
 from moteur import toile as mt
 from moteur.donnees import ConflitRevision, Donnees, ModeleExistant
+from moteur.lanceur import Lanceur, LanceurIndisponible
 from moteur.resultats import Resultats
 from moteur.venice import Venice
 from moteur.venice.catalogue import PRIX_DETOURER, TAILLES_PIXEL
@@ -161,6 +166,17 @@ class Securite:
 # ---------------------------------------------------------------------------
 # Calculs : file d'attente, un processus par nœud
 # ---------------------------------------------------------------------------
+ENV_LANCEUR = "IMG2SVG2GCODE_LANCEUR"
+
+
+def environnement_calcul():
+    """Environnement des processus de calcul : sans les secrets du serveur
+    (clés d'API)."""
+    environnement = {k: v for k, v in os.environ.items() if not k.startswith("VENICE_")}
+    environnement["PYTHONUNBUFFERED"] = "1"
+    return environnement
+
+
 class Calculs:
     """File d'attente des calculs, processus en cours et état d'exécution de
     chaque toile (`execution.json` dans son dossier)."""
@@ -174,6 +190,7 @@ class Calculs:
         self.attente = {"local": [], "reseau": []}  # toiles en attente, dans l'ordre (pour la position)
         self.processus = {}       # toile -> processus du nœud en cours
         self.annulations = set()  # toiles dont l'annulation a été demandée
+        self.lanceur = None       # moteur.lanceur.Lanceur, s'il est utilisé
 
     def dossier(self, ident):
         try:
@@ -279,9 +296,6 @@ class Calculs:
         etat.update(plan=plan["noeuds"], ignores=plan["ignores"])
         self.ecrire(ident, etat)
 
-        # Les calculs ne voient pas les secrets du serveur (clés d'API)
-        environnement = {k: v for k, v in os.environ.items() if not k.startswith("VENICE_")}
-        environnement["PYTHONUNBUFFERED"] = "1"
         resultat = "termine"
         with open(dossier / "journal.txt", "ab") as journal:
             def noter(texte):
@@ -317,11 +331,9 @@ class Calculs:
                     fichier_plan.write_text(json.dumps({"toile": toile, "empreintes": empreintes,
                                                         "lectures": lectures}, ensure_ascii=False),
                                             encoding="utf-8")
-                    processus = await asyncio.create_subprocess_exec(
-                        sys.executable, str(RACINE / "cli.py"), "noeud", ident, noeud,
-                        "--plan", str(fichier_plan), "--donnees", str(self.donnees.racine),
-                        stdout=journal, stderr=asyncio.subprocess.STDOUT, cwd=str(RACINE),
-                        env=environnement, start_new_session=True)  # groupe à part : annulation propre
+                    processus = await self.lancer_noeud(
+                        ["noeud", ident, noeud, "--plan", str(fichier_plan), "--donnees", str(self.donnees.racine)],
+                        journal)
                     self.processus[ident] = processus
                     if ident in self.annulations:  # annulé pendant le lancement
                         _tuer(processus)
@@ -342,6 +354,20 @@ class Calculs:
                 self.ecrire(ident, etat)
         etat.update(etat=resultat, fin=_maintenant(), en_cours=None if resultat == "termine" else etat["en_cours"])
         self.ecrire(ident, etat)
+
+    async def lancer_noeud(self, argv, journal):
+        """Lance `cli.py <argv>`, sortie ajoutée au fichier ouvert `journal`,
+        dans son propre groupe de processus (annulation propre) : par le
+        lanceur, ou à défaut dans un nouveau Python."""
+        if self.lanceur is not None:
+            try:
+                return await self.lanceur.lancer(argv, journal.name)
+            except LanceurIndisponible as e:
+                print(f"⚠️  lanceur indisponible ({e}) : nœud lancé dans un nouveau processus", file=sys.stderr)
+        return await asyncio.create_subprocess_exec(
+            sys.executable, str(RACINE / "cli.py"), *argv,
+            stdout=journal, stderr=asyncio.subprocess.STDOUT, cwd=str(RACINE),
+            env=environnement_calcul(), start_new_session=True)
 
     def marquer_interrompus(self):
         """Au démarrage : les calculs qui tournaient quand le serveur s'est
@@ -1000,6 +1026,8 @@ def creer_app(dossier_donnees=None, local=False, hotes=None, venice=None):
     async def cycle_de_vie(app):
         calculs.files = {file: asyncio.Queue() for file in calculs.attente}
         calculs.marquer_interrompus()
+        if os.environ.get(ENV_LANCEUR, "1") != "0":  # démarré au premier nœud à calculer
+            calculs.lanceur = Lanceur(RACINE, environnement_calcul())
         taches = [asyncio.create_task(calculs.executeur(file)) for file in calculs.files]
         app.state.donnees = donnees
         app.state.calculs = calculs
@@ -1009,6 +1037,8 @@ def creer_app(dossier_donnees=None, local=False, hotes=None, venice=None):
         for processus in list(calculs.processus.values()):
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(processus.pid, signal.SIGKILL)
+        if calculs.lanceur is not None:
+            await calculs.lanceur.arreter()
         calculs.marquer_interrompus()
 
     t = "{toile:str}"

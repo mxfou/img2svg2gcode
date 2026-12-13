@@ -63,7 +63,7 @@ Pas d'aperçu en direct : on lance **Tout exécuter** (tous les nœuds terminaux
 
 Chaque nœud a une **empreinte** : son type et sa version, ses réglages, les empreintes de ses entrées (dans l'ordre) et les versions des bibliothèques (G'MIC, AutoTrace…). Un résultat n'est recalculé que si l'empreinte a changé : modifier la gravure ne recalcule que la gravure et ce qui suit. États d'un nœud : *à jour*, *périmé* (réglages ou entrées changés), *jamais calculé*, *incomplet* (une entrée n'est pas branchée).
 
-Les calculs passent par une file d'attente et s'exécutent un par un ; chaque nœud tourne dans son propre processus, que l'on peut annuler. Un arrêt brutal ne laisse jamais de résultat partiel. On garde le résultat courant de chaque nœud et ses 3 précédents.
+Les calculs passent par une file d'attente et s'exécutent un par un ; chaque nœud tourne dans son propre processus, que l'on peut annuler. Ces processus sont des copies d'un **lanceur** qui a chargé le moteur (numpy, scipy, G'MIC, AutoTrace…) une fois pour toutes : un nœud démarre en quelques millisecondes au lieu d'environ 1,5 s, soit 30 % de temps en moins sur une toile de 37 nœuds. Le lanceur garde environ 130 Mo de mémoire après le premier calcul ; `IMG2SVG2GCODE_LANCEUR=0` revient à un nouveau Python par nœud. Un arrêt brutal ne laisse jamais de résultat partiel. On garde le résultat courant de chaque nœud et ses 3 précédents.
 
 Les calculs sont **déterministes** : mêmes réglages, mêmes fichiers octet pour octet. La déformation du mode CMJN part d'une graine dérivée du nom de chaque calque ; les filtres G'MIC aléatoires ont un réglage *graine*.
 

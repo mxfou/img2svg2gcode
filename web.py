@@ -437,6 +437,8 @@ class Calculs:
                     else:
                         titre = registre.type_noeud(toile["noeuds"][noeud]["type"]).titre
                         resultat, etat["en_cours"] = "echec", noeud
+                        if not message:  # nœud lancé dans un processus : son motif est dans le journal
+                            message = await run_in_threadpool(motif_d_echec, dossier / "journal.txt", noeud, code)
                         etat["erreur"] = f"le nœud {noeud} ({titre}) a échoué" + (f" : {message}" if message else "")
         finally:
             # sortie inattendue : rien ne doit continuer de tourner
@@ -548,6 +550,35 @@ class Calculs:
             if etat and etat["etat"] in ETATS_ACTIFS:
                 etat.update(etat="interrompu", fin=_maintenant())
                 self.ecrire(ident, etat)
+
+
+def motif_d_echec(chemin_journal, noeud, code=1):
+    """Pourquoi un nœud lancé dans un processus a échoué, d'après ses lignes
+    du journal (« [nœud] … ») : la dernière de sa trace d'exception, ou à
+    défaut son dernier « ⚠️ » (cli.py noeud écrit ainsi une ValueError) ;
+    le signal qui l'a tué s'il n'a rien écrit (code négatif) ; None sinon."""
+    prefixe = f"[{noeud}] "
+    try:
+        lignes = chemin_journal.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lignes = []
+    message, trace = None, False
+    for ligne in lignes:
+        if not ligne.startswith(prefixe):
+            continue
+        texte = ligne[len(prefixe):]
+        if texte.startswith("Traceback ("):
+            trace = True
+        elif trace and texte.strip() and not texte[0].isspace():
+            message = texte.strip()  # « Exception: … » ; « During handling… » est remplacé par la suivante
+        elif "⚠️" in texte:
+            message, trace = texte.split("⚠️", 1)[1].strip(), False
+    if message is None and code < 0:
+        try:
+            message = f"arrêté par le signal {signal.Signals(-code).name}"
+        except ValueError:
+            message = f"arrêté par le signal {-code}"
+    return message
 
 
 def _executer_payant(toile, dossier, env, noeud, empreintes, lectures, confirmation, noter):

@@ -287,6 +287,29 @@ def test_execution_d_un_noeud_et_echec(client):
     execution = _attendre(client, ident)
     assert execution["etat"] == "echec" and execution["en_cours"] == "libre"
     assert "commande_qui_n_existe_pas" in client.get(f"/api/toiles/{ident}/journal.txt").text
+    # le motif de l'échec, tiré du journal, suit le message
+    assert execution["erreur"].startswith("le nœud libre (")
+    assert "commande_qui_n_existe_pas" in execution["erreur"].split("a échoué : ", 1)[1]
+
+
+def test_motif_d_echec(tmp_path):
+    journal = tmp_path / "journal.txt"
+    journal.write_text(
+        "[1/2] G-code (gcode) · 6 cœurs\n"
+        "[gcode] ⚠️  aucun trait après le nettoyage\n"
+        "[gcode] [cyan] 10212 chemins après nettoyage\n"
+        "[rendu] ⚠️  autre nœud\n"
+        "[gcode] ⚠️  le dessin dépasse la feuille A3 portrait (297 × 420 mm)\n"
+        "[casse] ⚠️  un avertissement d'abord\n"
+        "[casse] Traceback (most recent call last):\n"
+        '[casse]   File "x.py", line 1, in <module>\n'
+        "[casse]     f()\n"
+        "[casse] ZeroDivisionError: division by zero\n", encoding="utf-8")
+    assert web.motif_d_echec(journal, "gcode") == "le dessin dépasse la feuille A3 portrait (297 × 420 mm)"
+    assert web.motif_d_echec(journal, "casse") == "ZeroDivisionError: division by zero"
+    assert web.motif_d_echec(journal, "muet") is None
+    assert web.motif_d_echec(journal, "muet", -9) == "arrêté par le signal SIGKILL"
+    assert web.motif_d_echec(tmp_path / "absent.txt", "gcode") is None
 
 
 def _toile_lente(client):

@@ -438,6 +438,22 @@ export class Plan {
     }
   }
 
+  // Nœuds et notes que le cadre `id` contient entièrement (sa branche)
+  contenuDuCadre(id) {
+    const cadre = this.toile.cadres[id];
+    const [x0, y0] = cadre.position, [x1, y1] = [x0 + cadre.taille[0], y0 + cadre.taille[1]];
+    const cles = [];
+    for (const [ident, n] of Object.entries(this.toile.noeuds)) {
+      const [x, y] = n.position;
+      if (x >= x0 && y >= y0 && x + TAILLE_NOEUD.l <= x1 && y + 60 <= y1) cles.push(`noeud:${ident}`);
+    }
+    for (const [ident, n] of Object.entries(this.toile.notes || {})) {
+      const [x, y] = n.position;
+      if (x >= x0 && y >= y0 && x + n.taille[0] <= x1 && y + n.taille[1] <= y1) cles.push(`note:${ident}`);
+    }
+    return cles;
+  }
+
   elementDe(cle) {
     const [genre, id] = [cle.slice(0, cle.indexOf(":")), cle.slice(cle.indexOf(":") + 1)];
     return this.monde.querySelector(`[data-element="${genre}"][data-id="${CSS.escape(id)}"]`);
@@ -458,17 +474,7 @@ export class Plan {
       // un cadre emporte les nœuds et notes qu'il contient entièrement
       const cles = new Set([...this.selection].filter((c) => !c.startsWith("lien:")));
       for (const cle of [...cles]) {
-        if (!cle.startsWith("cadre:")) continue;
-        const cadre = this.toile.cadres[cle.slice(6)];
-        const [x0, y0] = cadre.position, [x1, y1] = [x0 + cadre.taille[0], y0 + cadre.taille[1]];
-        for (const [id, n] of Object.entries(this.toile.noeuds)) {
-          const [x, y] = n.position;
-          if (x >= x0 && y >= y0 && x + TAILLE_NOEUD.l <= x1 && y + 60 <= y1) cles.add(`noeud:${id}`);
-        }
-        for (const [id, n] of Object.entries(this.toile.notes || {})) {
-          const [x, y] = n.position;
-          if (x >= x0 && y >= y0 && x + n.taille[0] <= x1 && y + n.taille[1] <= y1) cles.add(`note:${id}`);
-        }
+        if (cle.startsWith("cadre:")) for (const c of this.contenuDuCadre(cle.slice(6))) cles.add(c);
       }
       g.deplaces = [...cles].map((cle) => [cle, [...(this.positionDe(cle) || [0, 0])]]);
     } else if (g.type === "taille") {

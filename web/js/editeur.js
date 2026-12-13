@@ -9,7 +9,7 @@ import { $, el, notifier, dialogue, lireStockage, ecrireStockage, LIBELLES_EXECU
 import { api } from "./api.js";
 import { typeNoeud, sortiesDuNoeud, reglagesDesSorties } from "./catalogue.js";
 import { Plan, cleLien } from "./plan.js";
-import { choisirType, demanderNomModele } from "./fenetres.js";
+import { choisirType, choisirModele, demanderNomModele } from "./fenetres.js";
 import { contenuInspecteur, resultatsNoeud, badgeEtatNoeud } from "./inspecteur.js";
 import { confirmerPaiement, ligneCompteVenice, oublierCompte } from "./venice.js";
 
@@ -42,6 +42,7 @@ export class Editeur {
       annuler: bouton("↶", "Annuler (Ctrl+Z)", () => this.annuler()),
       retablir: bouton("↷", "Rétablir (Ctrl+Maj+Z)", () => this.retablir()),
       ajouter: bouton("＋", "Ajouter un nœud", () => this.ajouterNoeud()),
+      branche: bouton("＋ Branche", "Ajouter une branche (un modèle : CMJN, Couleurs, les tiens)", () => this.ajouterBranche()),
       selection: bouton("⬚", "Mode sélection : glisser sur le fond sélectionne plusieurs éléments",
                         () => this.basculerModeSelection()),
       ajuster: bouton("⤢", "Voir toute la toile", () => this.plan.ajuster()),
@@ -63,7 +64,8 @@ export class Editeur {
         el("span", { class: "espace" }),
         this.boutons.tout, this.boutons.annulerCalcul,
         el("span", { class: "groupe-outils" }, this.boutons.annuler, this.boutons.retablir),
-        el("span", { class: "groupe-outils" }, this.boutons.ajouter, this.boutons.selection, this.boutons.ajuster),
+        el("span", { class: "groupe-outils" }, this.boutons.branche, this.boutons.ajouter, this.boutons.selection,
+          this.boutons.ajuster),
         this.boutons.panneau),
       el("div", { class: "espace-travail" }, planElement, this.inspecteur),
       this.bandeau, this.menu);
@@ -126,6 +128,12 @@ export class Editeur {
     this.flux = null;
     if (this.modifie) this.enregistrer();
     this.menu.hidden = true;
+  }
+
+  // Le nœud Image de l'image de la toile : ni supprimé, ni changé d'image
+  estImagePrincipale(id) {
+    const noeud = this.toile.noeuds[id];
+    return id === "image" && noeud?.type === "image" && noeud.reglages?.image === this.id;
   }
 
   get actif() {
@@ -326,13 +334,16 @@ export class Editeur {
   async conflit() {
     const choix = await dialogue("Toile modifiée ailleurs",
       "Cette toile a été enregistrée depuis un autre appareil ou une autre page pendant que tu la modifiais.",
-      [{ libelle: "Garder mes changements dans une copie", valeur: "copie" },
+      [{ libelle: "Remplacer par ma version", valeur: "remplacer" },
        { libelle: "Recharger la toile", valeur: "recharger", principal: true }]);
-    if (choix === "copie") {
-      const { id } = await api("/api/toiles", { methode: "POST",
-        corps: { toile: this.toile, nom: `${this.toile.nom || "toile"} (copie)` } });
-      notifier("Copie créée avec tes changements");
-      location.hash = `#/toile/${id}`;
+    if (choix === "remplacer") {
+      try {  // enregistrée de nouveau à la fin de l'enregistrement refusé (qui nous appelle)
+        this.revision = (await api(`/api/toiles/${this.id}`)).toile.revision;
+        this.modifie = true;
+        this.aRefaire = true;
+      } catch (e) {
+        notifier(e.message, true);
+      }
     } else {
       await this.recharger();
     }
@@ -552,7 +563,8 @@ export class Editeur {
   }
 
   supprimerSelection() {
-    const cles = [...this.plan.selection];
+    const cles = [...this.plan.selection].filter((c) => !(c.startsWith("noeud:") && this.estImagePrincipale(separer(c)[1])));
+    if (cles.length < this.plan.selection.size) notifier("L'image de départ reste : c'est l'image de la toile.");
     if (!cles.length) return;
     this.modifier((toile) => {
       for (const cle of cles) {
@@ -670,26 +682,76 @@ export class Editeur {
     this.plan.selectionner([`cadre:${id}`]);
   }
 
-  // --- modèle -----------------------------------------------------------------------
-  // La toile telle qu'elle est (sans résultats ni image) devient un modèle de l'accueil.
-  async enregistrerModele() {
+  // --- branches et modèles ------------------------------------------------------------
+  // Une branche tirée d'un modèle, branchée sur le nœud sélectionné (sinon l'image)
+  async ajouterBranche({ surImage = false } = {}) {
+    const noeuds = [...this.plan.selection].filter((c) => c.startsWith("noeud:")).map((c) => separer(c)[1]);
+    const point = !surImage && noeuds.length === 1 && !this.estImagePrincipale(noeuds[0]) ? noeuds[0] : null;
+    const modele = await choisirModele({ point: point && (this.toile.noeuds[point].titre || point) });
+    if (!modele) return;
+    try {
+      const reponse = await api(`/api/toiles/${this.id}/branche`, { methode: "POST",
+        corps: { modele, point, toile: this.toile } });
+      const fusion = `branche:${Date.now()}`;  // un seul pas d'annulation avec l'ajustement du cadre
+      this.modifier((toile) => {
+        toile.noeuds = reponse.toile.noeuds;
+        toile.notes = reponse.toile.notes;
+        toile.cadres = reponse.toile.cadres;
+      }, { fusion });
+      const cles = reponse.noeuds.map((n) => `noeud:${n}`);
+      if (reponse.cadre) this.ajusterCadre(reponse.cadre, cles, fusion);
+      this.plan.selectionner(reponse.cadre ? [`cadre:${reponse.cadre}`] : cles);
+      requestAnimationFrame(() => this.plan.ajuster());
+      notifier(`Branche « ${reponse.cadre ? reponse.toile.cadres[reponse.cadre].titre : modele} » ajoutée`);
+    } catch (e) {
+      notifier(e.message, true);
+    }
+  }
+
+  // Agrandit le cadre `id` pour qu'il contienne entièrement les éléments
+  // `cles` tels qu'ils sont dessinés (le serveur ne connaît que leur taille approchée)
+  ajusterCadre(id, cles, fusion) {
+    const boites = cles.map((cle) => {
+      const element = this.plan.elementDe(cle), p = this.plan.positionDe(cle);
+      return element && p ? [p[0], p[1], p[0] + element.offsetWidth, p[1] + element.offsetHeight] : null;
+    }).filter(Boolean);
+    const cadre = this.toile.cadres[id];
+    if (!boites.length || !cadre) return;
+    const x1 = Math.max(...boites.map((b) => b[2])) + 30, y1 = Math.max(...boites.map((b) => b[3])) + 30;
+    const taille = [Math.max(cadre.taille[0], Math.round(x1 - cadre.position[0])),
+                    Math.max(cadre.taille[1], Math.round(y1 - cadre.position[1]))];
+    if (taille[0] !== cadre.taille[0] || taille[1] !== cadre.taille[1]) {
+      this.modifier((toile) => { toile.cadres[id].taille = taille; }, { fusion });
+    }
+  }
+
+  // Les nœuds choisis (ceux de la sélection, ou d'un cadre) deviennent un
+  // modèle de branche, proposé par « ＋ Branche » sur toutes les toiles
+  async enregistrerModele(cles = [...this.plan.selection], titreParDefaut = "") {
+    const garder = (genre) => cles.filter((c) => c.startsWith(`${genre}:`)).map((c) => separer(c)[1]);
+    const noeuds = garder("noeud").filter((id) => !this.estImagePrincipale(id));
+    const notes = garder("note");
+    if (!noeuds.length) {
+      notifier("Sélectionne d'abord les nœuds du modèle (Maj + clic, le mode sélection ⬚, ou un cadre).", true);
+      return;
+    }
     const titre = await demanderNomModele("Enregistrer comme modèle",
-      "Les nœuds, leurs réglages, les flèches, les notes et les cadres sont gardés, sans les résultats ni "
-      + "l'image : sur l'accueil, chaque nouvelle toile faite avec ce modèle reçoit la sienne.",
-      this.toile.nom || "", "Enregistrer");
+      `${noeuds.length} nœud${noeuds.length > 1 ? "s" : ""}, leurs réglages et les flèches entre eux, sans les `
+      + "résultats ni l'image : « ＋ Branche » les ajoute ensuite à n'importe quelle toile.", titreParDefaut, "Enregistrer");
     if (!titre) return;
-    const envoyer = (remplacer) => api("/api/modeles", { methode: "POST", corps: { toile: this.toile, titre, remplacer } });
+    const envoyer = (remplacer) => api("/api/modeles", { methode: "POST",
+      corps: { toile: this.toile, noeuds, notes, titre, remplacer } });
     try {
       await envoyer(false);
     } catch (e) {
       if (e.statut !== 409) { notifier(e.message, true); return; }
       const remplacer = await dialogue("Remplacer le modèle ?",
-        `Un modèle s'appelle déjà « ${titre} » : le remplacer par cette toile ?`,
+        `Un modèle s'appelle déjà « ${titre} » : le remplacer par ces nœuds ?`,
         [{ libelle: "Annuler", valeur: false }, { libelle: "Remplacer", valeur: true, danger: true }]);
       if (!remplacer) return;
       try { await envoyer(true); } catch (e2) { notifier(e2.message, true); return; }
     }
-    notifier(`Modèle « ${titre} » enregistré : il est proposé sur l'accueil.`);
+    notifier(`Modèle « ${titre} » enregistré : « ＋ Branche » le propose.`);
   }
 
   // --- menu contextuel et clavier --------------------------------------------------
@@ -711,11 +773,22 @@ export class Editeur {
     if (genre === "lien") {
       item("Supprimer la flèche", () => this.supprimerSelection(), "danger");
     } else if (cle) {
+      const principal = genre === "noeud" && !multiple && this.estImagePrincipale(id);
+      if (genre === "noeud" && !multiple && !principal) item("＋ Brancher une branche ici…", () => this.ajouterBranche());
+      if (genre === "cadre" && !multiple) {
+        item("Enregistrer la branche comme modèle…",
+          () => this.enregistrerModele(this.plan.contenuDuCadre(id), this.toile.cadres[id].titre));
+      } else if ([...this.plan.selection].some((c) => c.startsWith("noeud:")) && !principal) {
+        item("Enregistrer comme modèle…", () => this.enregistrerModele());
+      }
       item("Dupliquer", () => this.dupliquer());
       item("Copier", () => this.copier());
       if (multiple || genre === "noeud") item("Entourer d'un cadre", () => this.ajouterCadre());
-      item(multiple ? `Supprimer (${this.plan.selection.size})` : "Supprimer", () => this.supprimerSelection(), "danger");
+      if (!principal) {
+        item(multiple ? `Supprimer (${this.plan.selection.size})` : "Supprimer", () => this.supprimerSelection(), "danger");
+      }
     } else {
+      item("＋ Ajouter une branche…", () => this.ajouterBranche({ surImage: true }));
       item("＋ Ajouter un nœud…", () => this.ajouterNoeud(monde, null));
       item("Ajouter une note", () => this.ajouterNote(monde));
       item("Ajouter un cadre", () => this.ajouterCadre(monde));

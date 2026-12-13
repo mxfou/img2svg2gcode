@@ -2,10 +2,12 @@
 
 Une **toile à nœuds**, dans le navigateur, qui transforme des images en **G-code** pour un traceur à stylos (plotter, AxiDraw, petite CNC…). On y compose librement des filtres G'MIC, la vectorisation, le G-code et des outils d'image Venice, reliés par des flèches, comme sur un tableau Excalidraw.
 
-Deux modèles de toile reprennent les pipelines d'origine :
+Chaque image a **sa toile** : elle s'ouvre avec la seule image, et l'on y ajoute des **branches**, chacune tirée d'un modèle. Deux modèles reprennent les pipelines d'origine :
 
 - **CMJN** : une gravure tramée en quatre encres (cyan, magenta, jaune, noir) ;
 - **Couleurs** : des aplats d'une **palette de stylos**, trouvée automatiquement ou imposée.
+
+Les siens se définissent en sélectionnant des nœuds.
 
 ---
 
@@ -30,6 +32,12 @@ Une image transparente (un détourage de Venice…) arrive dans les nœuds de ca
 | Venice | **Générer**, **Modifier** (avec images de référence), **Agrandir**, **Détourer** : appels payants, voir plus bas |
 | G'MIC | **les 1 123 filtres** du greffon G'MIC (ceux de GIMP, filtres de la communauté compris), et une **commande G'MIC libre** |
 
+### Une image, une toile, des branches
+
+L'accueil montre les images qui ont une toile (la vignette est toujours l'image de départ), puis, repliées, les autres images de la bibliothèque. Envoyer une image, ou en toucher une, ouvre sa toile : au départ son seul nœud **Image**, qu'on ne peut ni supprimer ni changer d'image ; le nom de la toile est celui de l'image (renommer l'une renomme l'autre). Une image déjà dans la bibliothèque n'y est pas ajoutée une seconde fois : on retrouve sa toile. Supprimer une image supprime sa toile et ses résultats.
+
+**＋ Branche** ajoute les nœuds d'un modèle, branchés sur le nœud sélectionné (par exemple une vectorisation, pour essayer un autre G-code), sinon sur l'image. La branche arrive sous les précédentes, dans un **cadre** à son nom (« CMJN », « CMJN 2 »…) : déplacer le cadre déplace la branche, et son titre entre dans le nom des fichiers G-code.
+
 ### Les modèles
 
 ```
@@ -39,7 +47,7 @@ Couleurs : Image → Séparation en couleurs → Normalisation par couleur → G
                  → Tramage (fx_ditheredbw) → Vectorisation → G-code → Rendu
 ```
 
-**Mes modèles** : « Enregistrer comme modèle » (panneau de la toile) garde ses nœuds, leurs réglages, les flèches, les notes et les cadres, sans les résultats ni l'image. Sur l'accueil, le modèle est proposé à côté de CMJN et Couleurs : la nouvelle toile reçoit l'image choisie dans chacun de ses nœuds Image. Ce qui dépend de l'image d'origine reste à revoir : les couleurs trouvées par la séparation automatique (et donc les regroupements et les styles du Rendu, rangés sous leur nom), et les nœuds Venice sont à relancer (payants). Même nom : le modèle est remplacé après confirmation ; renommer et supprimer depuis l'accueil.
+**Mes modèles** : sélectionner des nœuds (ou un cadre), puis « Enregistrer comme modèle… » (menu, ou panneau de la sélection) garde ces nœuds, leurs réglages, les flèches entre eux et les notes choisies, sans les résultats ni l'image de la toile. Les flèches qui arrivent de l'extérieur (de l'image, ou d'un nœud pour une branche partielle) deviennent l'**entrée** du modèle : elles doivent toutes venir d'une même sortie. « ＋ Branche » propose ensuite le modèle à côté de CMJN et Couleurs, sur toutes les toiles. Ce qui dépend de l'image d'origine reste à revoir : les couleurs trouvées par la séparation automatique (et donc les regroupements et les styles du Rendu, rangés sous leur nom), et les nœuds Venice sont à relancer (payants). Même nom : le modèle est remplacé après confirmation ; renommer et supprimer depuis la fenêtre de « ＋ Branche ».
 
 Entre deux nœuds, les images passent par des PNG 8 ou 16 bits, comme dans GIMP : les modèles gardent les frontières des étapes d'origine, ce qui leur fait produire exactement les mêmes fichiers que l'ancien pipeline.
 
@@ -56,7 +64,7 @@ Entre deux nœuds, les images passent par des PNG 8 ou 16 bits, comme dans GIMP 
 - **stylo** : deux hauteurs seulement, levé (+3) et posé (−3), que la page remplace par celles du stylo du jour ; poser en `G1 Z-3 F2200`, l'**avance d'écriture** (3500 mm/min par défaut, au plus 12000) sur le premier segment de chaque trait, lever et déplacements à vide en `G0` ; à la fin, le parc (`G0 X2 Y470`) et `M2` ;
 - **en-tête** : `; traceur5: 1`, la couleur et le **bilan** (commandes, longueurs écrite et à vide, posers du stylo, durée estimée, cadre de ce qui est écrit), calculé comme le fait la page du traceur.
 
-Les G-code se téléchargent un par un ou en zip sous le nom `<dessin>_<couleur>_<vitesse>.gcode` (la toile pour dessin, par exemple `pont_1e1814_3500.gcode`), avec `; source: <toile>` dans l'en-tête. Le bouton **Envoyer au traceur** les dépose directement dans la page du traceur (groupe « G-code prêts pour le traceur ») : son adresse se donne au serveur par `IMG2SVG2GCODE_TRACEUR` (`http://<hôte>:<port>`), et le bouton n'apparaît que si elle l'est.
+Les G-code se téléchargent un par un ou en zip sous le nom `<dessin>_<branche>_<couleur>_<vitesse>.gcode` (la toile pour dessin, le cadre du nœud G-code pour branche, par exemple `pont_CMJN_00aeef_3500.gcode` ; sans cadre, pas de branche ; deux nœuds G-code dans la même branche : son identifiant en plus), avec `; source: <toile>` dans l'en-tête. Le bouton **Envoyer au traceur** les dépose directement dans la page du traceur (groupe « G-code prêts pour le traceur ») : son adresse se donne au serveur par `IMG2SVG2GCODE_TRACEUR` (`http://<hôte>:<port>`), et le bouton n'apparaît que si elle l'est.
 
 **Remplissage** : remplit les zones fermées d'un tracé (la sortie de *Contours*, règle pair-impair : un trou reste vide) de **lignes**, de **hachures** (deux directions), de **courbes de niveau** de la luminosité ou de **lignes de pente** (perpendiculaires aux courbes de niveau : elles suivent les volumes, régulièrement espacées, plus serrées dans le sombre ; là où la luminosité ne varie presque pas, elles prennent l'orientation choisie). L'image branchée sur l'entrée *luminosité* (la photo, la carte d'une couleur…) est mise à la taille des zones ; plus elle est sombre, plus le remplissage est serré : **par zone** (un espacement par zone, entre celui du noir et celui du clair, d'après sa luminosité moyenne) ou **par paliers** (comme une gravure : chaque palier plus sombre ajoute des lignes entre les précédentes, ou l'autre direction des hachures). Au-dessus d'une luminosité choisie, rien n'est tracé ; le contour des zones est tracé ou non. L'entrée *taille* (le nœud Taille du dessin, branché aussi sur le G-code) donne les espacements en mm. Les courbes de niveau, les lignes de pente et les contours sont écrits en morceaux droits d'au moins 1,05 mm : le nettoyage du G-code doit rester à 1 mm ou moins.
 
@@ -104,11 +112,11 @@ vitesse = 2            # les nœuds vont d'abord aux machines rapides
 - appui long ou clic droit : menu (exécuter, dupliquer, copier…) ;
 - notes de texte et cadres de regroupement ; sélection multiple, copier-coller, annuler et rétablir.
 
-Les réglages, les entrées (et leur ordre) et les résultats du nœud sélectionné s'affichent dans un panneau à droite, ou en bas sur téléphone. La toile s'enregistre d'elle-même ; si un autre appareil l'a modifiée entre-temps, la page propose de recharger ou d'en faire une copie.
+Les réglages, les entrées (et leur ordre) et les résultats du nœud sélectionné s'affichent dans un panneau à droite, ou en bas sur téléphone. La toile s'enregistre d'elle-même ; si un autre appareil l'a modifiée entre-temps, la page propose de recharger la toile ou de la remplacer par sa version.
 
 ### La bibliothèque d'images
 
-Toutes les toiles partagent une bibliothèque : on y envoie des images (glisser-déposer ou sélection), et les images produites par Venice y entrent d'elles-mêmes. Une image utilisée par une toile ne peut pas être supprimée.
+Toutes les toiles partagent une bibliothèque : on y envoie des images (glisser-déposer ou sélection), et les images produites par Venice y entrent d'elles-mêmes. Une image qui sert dans une autre toile (référence d'un nœud Venice, par exemple) ne peut pas être supprimée.
 
 ---
 
@@ -123,6 +131,7 @@ Les nœuds **Générer**, **Modifier**, **Agrandir** et **Détourer** appellent 
 - Chaque image reçue entre d'abord dans la **bibliothèque** : payée, elle est gardée même si la suite échoue ou si l'on annule.
 - La **clé d'API** se dépose dans `~/.config/img2svg2gcode/venice.env` (la clé seule, `chmod 600`), ou se donne par `VENICE_API_KEY` / `VENICE_API_KEY_FILE`. Seul le serveur la lit : les nœuds payants s'exécutent dans le serveur, et les processus de calcul ne la voient jamais. Elle ne doit jamais être commitée.
 - Un calcul fait uniquement d'appels Venice passe par une seconde file d'attente : il n'attend pas la fin d'une longue gravure.
+- **Créer une image avec Venice** (accueil) : le formulaire du nœud Générer, dans une fenêtre ; les images reçues entrent dans la bibliothèque, et chacune ouvre sa toile. Il s'appuie sur une toile cachée (`generation`), exécutée comme les autres (mêmes confirmations et plafonds).
 
 ---
 
@@ -192,13 +201,13 @@ Un redémarrage coupe le calcul en cours, qui apparaît alors comme *interrompu*
 ### Ligne de commande
 
 ```bash
-uv run cli.py creer -m couleurs -e photo.jpg -r separation.nombre=4 -r gcode.taille_valeur=250
+uv run cli.py creer -m couleurs -e photo.jpg -r separation.nombre=4 -r gcode.taille_valeur=250  # une branche
 uv run cli.py executer <toile>                  # tous les nœuds terminaux
 uv run cli.py executer <toile> --noeud gravure  # un nœud et ce dont il dépend
 uv run cli.py --help
 ```
 
-Les toiles créées en ligne de commande s'ouvrent aussi dans la page. Les nœuds payants ne s'exécutent que depuis la page, qui fait confirmer leur coût.
+`creer` ajoute une branche du modèle à la toile de l'image (créée au besoin) : elles s'ouvrent aussi dans la page. Les nœuds payants ne s'exécutent que depuis la page, qui fait confirmer leur coût.
 
 ### Anciens travaux
 
@@ -209,7 +218,18 @@ uv run cli.py convertir --travaux ~/services/img2svg2gcode/travaux --a-blanc   #
 uv run cli.py convertir --travaux ~/services/img2svg2gcode/travaux
 ```
 
-Leur image entre dans la bibliothèque, et leur G-code et leur aperçu déjà produits sont copiés tels quels (*anciens résultats* dans le panneau de la toile). Les travaux en mode couleurs faits avant la normalisation reçoivent une amplitude de 0, comme à l'époque. Une seconde conversion ne refait pas les travaux déjà convertis (`conversions.json`). Le dossier `travaux/` n'est pas modifié.
+Leur image entre dans la bibliothèque (deux travaux de la même image : deux branches de sa toile), et leur G-code et leur aperçu déjà produits sont copiés tels quels (*anciens résultats* dans le panneau de la toile). Les travaux en mode couleurs faits avant la normalisation reçoivent une amplitude de 0, comme à l'époque. Une seconde conversion ne refait pas les travaux déjà convertis (`conversions.json`). Le dossier `travaux/` n'est pas modifié.
+
+### Une toile par image (fusion)
+
+Avant les branches, une image pouvait avoir plusieurs toiles. `cli.py fusionner` en fait une seule toile par image, d'identifiant celui de l'image :
+
+```bash
+uv run cli.py fusionner --a-blanc   # rapport seul (préparé puis effacé)
+uv run cli.py fusionner
+```
+
+Chaque ancienne toile devient une branche (un cadre à son nom, ou « branche du JJ/MM HH:MM »), placée sous la précédente ; leurs nœuds Image de l'image deviennent le nœud `image`. Les résultats sont repris par liens physiques (les empreintes ne dépendent pas des identifiants des nœuds) : rien n'est recalculé, et les images Venice payées restent. Avant de remplacer quoi que ce soit, chaque nœud est vérifié : un résultat à jour doit le rester, un résultat payé ne doit pas changer ; sinon rien n'est fait. Les anciens dossiers sont gardés dans `toiles-avant-fusion/`, et une toile sans image y est mise de côté. Arrêter le serveur pendant la fusion.
 
 ---
 
@@ -250,7 +270,7 @@ Le module gmic-py officiel est compilé sans OpenMP : chaque filtre n'y utilise 
 ├── moteur/             ← toiles, empreintes, exécution, résultats, bibliothèque, conversion
 │   ├── noeuds/         ← types de nœuds (sources, séparations, calques, tracé, G'MIC, Venice)
 │   └── venice/         ← client Venice, catalogue des modèles, garde-fous de dépense
-├── modeles/            ← modèles de toile (CMJN, couleurs)
+├── modeles/            ← modèles de branche (CMJN, couleurs)
 ├── img_process.py      ← algorithmes : séparations, G'MIC, AutoTrace, G-code, rendu
 └── tests/              ← tests pytest
 ```

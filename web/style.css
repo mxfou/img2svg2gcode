@@ -443,3 +443,37 @@ input[type="color"] { width: 2.4rem; height: 2rem; padding: 0.1rem; border-radiu
 .pipette-actions { margin: 0.4rem 1rem 0.9rem; justify-content: flex-end; }
 .case-calque .nom-calque { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .case-calque select { width: auto; padding: 0.3rem 0.4rem; }
+
+/* branches : choix d'un modèle */
+.fenetre.modeles { overflow-y: auto; }
+.fenetre.modeles > p, .fenetre.modeles > h3, .fenetre.modeles > .liste-modeles { margin-left: 1rem; margin-right: 1rem; }
+.fenetre.modeles > h3 { margin-bottom: 0.4rem; }
+.fenetre.modeles > .liste-modeles:last-child { margin-bottom: 1rem; }
+.liste-modeles { display: grid; gap: 0.6rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.carte-modele {
+  display: flex; flex-direction: column; gap: 0.3rem; padding: 0.5rem; border-radius: 12px;
+  background: var(--carte); border: 2px solid var(--bordure);
+}
+.carte-modele:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--bordure)); }
+.choisir-modele {
+  display: flex; align-items: center; gap: 0.8rem; text-align: left; width: 100%;
+  border: none; background: none; padding: 0.2rem; color: inherit;
+}
+.choisir-modele svg { flex: none; width: 96px; height: 64px; }
+.choisir-modele .papier { fill: #ffffff; stroke: #d6d6d0; }
+.choisir-modele .melange circle { mix-blend-mode: multiply; }
+.carte-modele .actions-modele { margin: 0 0 0 0.2rem; }
+
+/* accueil : images sans toile */
+.autres-images > summary { cursor: pointer; list-style-position: inside; }
+.liste-toiles > .vide { grid-column: 1 / -1; }
+.autres-images > summary h2 { display: inline; }
+
+/* créer une image avec Venice */
+.fenetre.generation { overflow-y: auto; }
+.contenu-generation { padding: 0.3rem 1rem 1rem; }
+.contenu-generation .grille-images { margin-top: 0.5rem; }
+.contenu-generation > .actions {
+  position: sticky; bottom: 0; z-index: 1; margin: 0 -1rem; padding: 0.6rem 1rem; background: var(--carte);
+  border-top: 1px solid var(--bordure);
+}

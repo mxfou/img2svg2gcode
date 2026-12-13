@@ -1,15 +1,16 @@
-// Fenêtres par-dessus la page : choix d'un type de nœud, choix d'une image
-// de la bibliothèque, visionneuse d'un résultat, nom d'un modèle.
+// Fenêtres par-dessus la page : choix d'un type de nœud, d'un modèle de
+// branche, d'une image de la bibliothèque, visionneuse d'un résultat, nom
+// d'un modèle.
 
 import { el, notifier, dialogue } from "./outils.js";
 import { api, envoyerImage, urlVignette } from "./api.js";
-import { tousLesTypes } from "./catalogue.js";
+import { tousLesTypes, modeles } from "./catalogue.js";
 
 const ORDRE_CATEGORIES = ["Entrées", "Séparation", "Calques", "Tracé", "Venice", "G'MIC"];
 
 const normaliser = (texte) => texte.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 
-function fenetre(classe, titre, ...contenu) {
+export function fenetre(classe, titre, ...contenu) {
   const fond = el("div", { class: "fenetre-fond" });
   const boite = el("div", { class: `fenetre ${classe}`, role: "dialog", "aria-modal": "true", "aria-label": titre },
     el("div", { class: "fenetre-entete" }, el("h2", {}, titre),
@@ -19,7 +20,7 @@ function fenetre(classe, titre, ...contenu) {
   return fond;
 }
 
-function ouvrir(fond, auFermer = () => {}) {
+export function ouvrir(fond, auFermer = () => {}) {
   return new Promise((resoudre) => {
     const touche = (e) => { if (e.key === "Escape") fond.fermer(null); };
     fond.fermer = (valeur) => {
@@ -88,6 +89,72 @@ export function choisirType({ connexion = null } = {}) {
   return promesse;
 }
 
+// --- choix d'un modèle de branche ----------------------------------------------
+// Dessins des modèles intégrés : encre sur papier blanc, lisibles dans les deux thèmes
+const DESSINS = {
+  cmjn: `<svg viewBox="0 0 96 64" aria-hidden="true">
+    <rect class="papier" x="0.5" y="0.5" width="95" height="63" rx="6"/>
+    <g class="melange"><circle cx="39" cy="25" r="15" fill="#00aeef"/><circle cx="57" cy="25" r="15" fill="#ec008c"/>
+    <circle cx="48" cy="40" r="15" fill="#fff200"/></g></svg>`,
+  couleurs: `<svg viewBox="0 0 96 64" aria-hidden="true">
+    <rect class="papier" x="0.5" y="0.5" width="95" height="63" rx="6"/>
+    <path d="M1 7a6 6 0 0 1 6-6h82a6 6 0 0 1 6 6v39H1z" fill="#7cc0ea"/><circle cx="70" cy="18" r="9" fill="#f5a623"/>
+    <path d="M1 40c14-13 30-17 46-8s32 3 48-6v24H1z" fill="#3f9a5a"/>
+    <path d="M1 44c20-6 46-6 94 0v13a6 6 0 0 1-6 6H7a6 6 0 0 1-6-6z" fill="#b5523b"/></svg>`,
+  perso: `<svg viewBox="0 0 96 64" aria-hidden="true">
+    <rect class="papier" x="0.5" y="0.5" width="95" height="63" rx="6"/>
+    <g fill="none" stroke="#9a9a94" stroke-width="2"><rect x="8" y="22" width="20" height="18" rx="3"/>
+    <rect x="38" y="22" width="20" height="18" rx="3"/><rect x="68" y="22" width="20" height="18" rx="3"/>
+    <path d="M28 31h10M58 31h10"/></g></svg>`,
+};
+
+function dessinModele(nom) {
+  const modele = document.createElement("template");
+  modele.innerHTML = DESSINS[nom] || DESSINS.perso;
+  return modele.content;
+}
+
+// Modèle d'une nouvelle branche : "cmjn", "couleurs"… ou "perso:<id>" ; null
+// si annulé. `point` : le nœud sur lequel elle sera branchée (sinon l'image).
+export function choisirModele({ point = null } = {}) {
+  const mesModeles = el("div", { class: "liste-modeles" }, el("p", { class: "discret" }, "chargement…"));
+  let fond;
+  const carte = (valeur, dessin, titre, description, actions = null) => el("div", { class: "carte-modele" },
+    el("button", { class: "choisir-modele", onclick: () => fond.fermer(valeur) }, dessinModele(dessin),
+      el("span", { class: "texte-mode" }, el("strong", {}, titre), el("span", { class: "discret" }, description))),
+    actions);
+  const dessinerPerso = async () => {
+    const liste = await api("/api/modeles");
+    mesModeles.replaceChildren(...(liste.length ? liste.map((m) => carte(`perso:${m.id}`, "perso", m.titre,
+      `${m.noeuds} nœud${m.noeuds > 1 ? "s" : ""}`, el("span", { class: "actions-modele" },
+        el("button", { class: "petit", onclick: () => renommer(m) }, "Renommer"),
+        el("button", { class: "petit danger", onclick: () => supprimer(m) }, "Supprimer"))))
+      : [el("p", { class: "discret" }, "Aucun pour l'instant. Pour en créer un : sélectionne des nœuds d'une toile "
+                                      + "(ou un cadre), puis « Enregistrer comme modèle… ».")]));
+  };
+  const renommer = async (m) => {
+    const titre = await demanderNomModele("Renommer le modèle", "", m.titre, "Renommer");
+    if (!titre || titre === m.titre) return;
+    try { await api(`/api/modeles/${m.id}`, { methode: "PUT", corps: { titre } }); await dessinerPerso(); }
+    catch (e) { notifier(e.message, true); }
+  };
+  const supprimer = async (m) => {
+    const ok = await dialogue("Supprimer le modèle ?", `« ${m.titre} » ne sera plus proposé. Les branches déjà ajoutées restent.`,
+      [{ libelle: "Annuler", valeur: false }, { libelle: "Supprimer", valeur: true, danger: true }]);
+    if (!ok) return;
+    try { await api(`/api/modeles/${m.id}`, { methode: "DELETE" }); await dessinerPerso(); }
+    catch (e) { notifier(e.message, true); }
+  };
+  fond = fenetre("modeles", "Ajouter une branche",
+    el("p", { class: "discret" }, point ? `Elle sera branchée sur le nœud « ${point} » (sélectionné).`
+                                        : "Elle sera branchée sur l'image de la toile."),
+    el("h3", {}, "Modèles"),
+    el("div", { class: "liste-modeles" }, modeles().map((m) => carte(m.nom, m.nom, m.titre, m.description))),
+    el("h3", {}, "Mes modèles"), mesModeles);
+  dessinerPerso().catch((e) => mesModeles.replaceChildren(el("p", { class: "erreur" }, e.message)));
+  return ouvrir(fond);
+}
+
 // --- bibliothèque ----------------------------------------------------------------
 export function boutonEnvoi(apresEnvoi, libelle = "Envoyer une image") {
   const champ = el("input", { type: "file", accept: "image/*", hidden: true });
@@ -112,9 +179,10 @@ export async function envoyerEtSignaler(fichier, bouton, apresEnvoi) {
   }
 }
 
-export async function grilleBibliotheque({ choisir = null, supprimer = false } = {}) {
-  const { images } = await api("/api/bibliotheque?n=200");
-  if (!images.length) return el("p", { class: "vide" }, "La bibliothèque est vide : envoie une image.");
+export async function grilleBibliotheque({ choisir = null, supprimer = false, sauf = new Set(),
+                                          vide = "La bibliothèque est vide : envoie une image." } = {}) {
+  const images = (await api("/api/bibliotheque?n=200")).images.filter((f) => !sauf.has(f.id));
+  if (!images.length) return el("p", { class: "vide" }, vide);
   return el("div", { class: "grille-images" }, images.map((fiche) => el("figure", {},
     el(choisir ? "button" : "div", { class: "vignette-image", onclick: choisir ? () => choisir(fiche) : null,
                                      title: fiche.nom || fiche.id },

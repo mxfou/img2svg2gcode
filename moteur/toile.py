@@ -218,7 +218,8 @@ def terminaux(toile):
 # (l'image, ou un autre nœud) : toutes du même type de données.
 
 NOEUD_IMAGE = "image"
-TAILLE_NOEUD = (210, 170)          # taille indicative d'un nœud (plan.js)
+TAILLE_NOEUD = (210, 170)          # taille indicative d'un nœud Image (plan.js)
+HAUTEUR_TITRE, HAUTEUR_PORT = 50, 28  # les autres : une ligne par entrée ou sortie
 MARGES_CADRE = (30, 60, 30, 30)    # gauche, haut, droite, bas (editeur.js, ajouterCadre)
 ECART_BRANCHES = 80
 DECALAGE_BRANCHE = 260             # d'un nœud au suivant dans les modèles
@@ -255,13 +256,26 @@ def _titre_libre(titre, pris):
     return propre
 
 
+def taille_noeud(noeud):
+    """(largeur, hauteur) approchée d'un nœud tel que la page le dessine."""
+    if noeud["type"] == "image":
+        return TAILLE_NOEUD
+    try:
+        type_noeud = registre.type_noeud(noeud["type"])
+        lignes = max(len(type_noeud.entrees), len(type_noeud.sorties_du_noeud(noeud.get("reglages") or {})), 1)
+    except (ValueError, KeyError):
+        lignes = 3
+    return TAILLE_NOEUD[0], HAUTEUR_TITRE + HAUTEUR_PORT * lignes
+
+
 def _boites(toile, noeuds=None):
-    """Rectangles [x0, y0, x1, y1] des nœuds (taille indicative), notes et cadres."""
+    """Rectangles [x0, y0, x1, y1] des nœuds (taille approchée), notes et cadres."""
     boites = []
     for ident, noeud in toile["noeuds"].items():
         if noeuds is None or ident in noeuds:
             x, y = noeud["position"]
-            boites.append([x, y, x + TAILLE_NOEUD[0], y + TAILLE_NOEUD[1]])
+            largeur, hauteur = taille_noeud(noeud)
+            boites.append([x, y, x + largeur, y + hauteur])
     if noeuds is None:
         for champ in ("notes", "cadres"):
             for element in toile.get(champ, {}).values():
@@ -280,7 +294,7 @@ def cadre_du_noeud(toile, ident):
     """Titre du plus petit cadre qui contient le centre du nœud `ident` (la
     branche où il se trouve), ou ""."""
     x, y = toile["noeuds"][ident]["position"]
-    x, y = x + TAILLE_NOEUD[0] / 2, y + TAILLE_NOEUD[1] / 2
+    x, y = x + TAILLE_NOEUD[0] / 2, y + HAUTEUR_TITRE / 2
     dedans = [c for c in toile.get("cadres", {}).values()
               if c["position"][0] <= x <= c["position"][0] + c["taille"][0]
               and c["position"][1] <= y <= c["position"][1] + c["taille"][1]]

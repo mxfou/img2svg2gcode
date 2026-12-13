@@ -38,7 +38,8 @@ export function envoyerImage(fichier, progression = () => {}) {
     requete.onload = () => {
       let reponse = {};
       try { reponse = JSON.parse(requete.responseText); } catch { /* réponse non JSON */ }
-      if (requete.status === 201) resoudre(reponse);
+      // 200 : image déjà dans la bibliothèque (sa fiche, avec "deja")
+      if (requete.status === 201 || requete.status === 200) resoudre(reponse);
       else rejeter(new ErreurApi(reponse.erreur || `envoi refusé (erreur ${requete.status})`, requete.status, reponse));
     };
     requete.onerror = () => rejeter(new ErreurApi("envoi impossible (réseau)", 0, null));

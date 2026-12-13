@@ -80,7 +80,8 @@ function panneauToile(ed) {
     el("label", { class: "reglage" }, "nom", nom),
     ed.blocExecution(),
     ligneCompteVenice(),
-    el("div", { class: "actions" }, el("button", { onclick: () => ed.enregistrerModele() }, "Enregistrer comme modèle…")),
+    el("div", { class: "actions" }, el("button", { onclick: () => ed.ajouterBranche({ surImage: true }) },
+      "＋ Ajouter une branche…")),
     el("details", { class: "section", open: true },
       el("summary", {}, "Journal ",
         el("a", { href: `/api/toiles/${ed.id}/journal.txt`, target: "_blank", class: "discret" }, "(fichier complet)")),
@@ -88,6 +89,10 @@ function panneauToile(ed) {
     ancien,
     el("details", { class: "section aide" }, el("summary", {}, "Mode d'emploi"),
       el("ul", {},
+        el("li", {}, "Ajouter une branche (CMJN, Couleurs, tes modèles) : bouton ＋ Branche. Elle se branche sur le "
+                    + "nœud sélectionné, sinon sur l'image, et arrive dans un cadre à son nom (repris dans le nom des G-code)."),
+        el("li", {}, "Créer un modèle : sélectionner des nœuds (ou un cadre), puis « Enregistrer comme modèle… » dans "
+                    + "le menu."),
         el("li", {}, "Ajouter un nœud : bouton ＋, double-clic (ou double-toucher) sur le fond, touche A."),
         el("li", {}, "Brancher : toucher une sortie puis une entrée de la même couleur, ou glisser de l'une à l'autre. "
                     + "Lâcher sur le fond ajoute un nœud déjà branché."),
@@ -100,6 +105,7 @@ function panneauToile(ed) {
 function panneauNoeud(ed, id) {
   const noeud = ed.toile.noeuds[id];
   const type = typeNoeud(noeud.type);
+  const principal = ed.estImagePrincipale(id);
   if (!type) return el("div", { class: "panneau" }, poignee(ed), el("h2", {}, noeud.type),
     el("p", { class: "erreur" }, "Type de nœud inconnu de ce serveur."),
     el("button", { class: "danger", onclick: () => ed.supprimerSelection() }, "Supprimer"));
@@ -117,7 +123,7 @@ function panneauNoeud(ed, id) {
       pipette: { source: imageEntree(ed, id, type), ouvrir: (palette) => pipette({ source: imageEntree(ed, id, type), palette }) },
       calquesEntree: calquesEntree(ed, id, type),
       valeurs: Object.fromEntries(type.reglages.map((x) => [x.cle, valeurReglage(noeud, x)])),
-      choixImage: (valeur, changer) => choixImage(valeur, changer),
+      choixImage: (valeur, changer) => choixImage(valeur, changer, principal),
       reinitialiser: () => { ed.changerReglage(id, r.cle, r.defaut); ed.selectionChangee(); },
     })));
   return el("div", { class: "panneau" }, poignee(ed),
@@ -132,7 +138,9 @@ function panneauNoeud(ed, id) {
       el("button", { disabled: ed.actif || etat.etat === "incomplet", title: "recalculer ce nœud même s'il est à jour",
                      onclick: () => ed.executer(id, true) }, "⟳"),
       el("button", { onclick: () => ed.dupliquer() }, "Dupliquer"),
-      el("button", { class: "danger", onclick: () => ed.supprimerSelection() }, "Supprimer")),
+      principal ? null : el("button", { class: "danger", onclick: () => ed.supprimerSelection() }, "Supprimer")),
+    principal ? el("p", { class: "discret" }, "L'image de départ de la toile : elle reste, et ses branches en partent.")
+      : null,
     type.description ? el("details", { class: "section" }, el("summary", {}, "À quoi sert ce nœud"),
       el("p", {}, type.description)) : null,
     el("label", { class: "reglage" }, "titre affiché", titre),
@@ -192,11 +200,11 @@ export function badgeEtatNoeud(etat, id) {
     etat?.garde ? "entrées modifiées" : LIBELLES_ETAT[code]);
 }
 
-function choixImage(valeur, changer) {
+function choixImage(valeur, changer, fixe = false) {
   const conteneur = el("div", { class: "choix-image" });
   const dessiner = (ident) => conteneur.replaceChildren(
     ident ? el("img", { src: urlVignette(ident), alt: "image choisie" }) : el("span", { class: "discret" }, "aucune image"),
-    el("button", { onclick: async () => {
+    fixe ? null : el("button", { onclick: async () => {
       const choisie = await choisirImage();
       if (choisie) { changer(choisie); dessiner(choisie); }
     } }, ident ? "Changer d'image…" : "Choisir une image…"));
@@ -340,11 +348,15 @@ function panneauCadre(ed, id) {
   const titre = el("input", { type: "text", value: cadre.titre || "", maxlength: 120, "aria-label": "titre du cadre" });
   titre.addEventListener("input", () => ed.modifier((t) => { t.cadres[id].titre = titre.value; }, { fusion: `cadre.${id}` }));
   return el("div", { class: "panneau" }, poignee(ed), el("h2", {}, "Cadre"),
-    el("p", { class: "discret" }, "Déplacer le cadre emporte les nœuds et les notes qu'il contient entièrement."),
+    el("p", { class: "discret" }, "Déplacer le cadre emporte les nœuds et les notes qu'il contient entièrement. "
+      + "Son titre est le nom de la branche : il entre dans le nom des fichiers G-code des nœuds qu'il contient."),
     el("label", { class: "reglage" }, "titre", titre),
     el("div", { class: "reglage" }, el("label", {}, "couleur"),
       choixCouleur(cadre.couleur, (c) => ed.modifier((t) => { t.cadres[id].couleur = c; }))),
-    el("div", { class: "actions" }, el("button", { class: "danger", onclick: () => ed.supprimerSelection() }, "Supprimer")));
+    el("div", { class: "actions" },
+      el("button", { onclick: () => ed.enregistrerModele(ed.plan.contenuDuCadre(id), cadre.titre) },
+        "Enregistrer la branche comme modèle…"),
+      el("button", { class: "danger", onclick: () => ed.supprimerSelection() }, "Supprimer le cadre")));
 }
 
 function panneauLien(ed, cle) {
@@ -364,6 +376,8 @@ function panneauLien(ed, cle) {
 function panneauMultiple(ed, cles) {
   return el("div", { class: "panneau" }, poignee(ed), el("h2", {}, `${cles.length} éléments sélectionnés`),
     el("div", { class: "actions" },
+      cles.some((c) => c.startsWith("noeud:"))
+        ? el("button", { onclick: () => ed.enregistrerModele() }, "Enregistrer comme modèle…") : null,
       el("button", { onclick: () => ed.dupliquer() }, "Dupliquer"),
       el("button", { onclick: () => ed.copier() }, "Copier"),
       el("button", { onclick: () => ed.ajouterCadre() }, "Entourer d'un cadre"),

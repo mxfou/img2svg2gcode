@@ -27,3 +27,9 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+[tool.uv.sources]
+# Sur ARM (Raspberry Pi) : gmic-py compilé avec OpenMP par roues/construire_gmic.py
+# (même version, mêmes fichiers produits, filtres sur tous les cœurs) ;
+# ailleurs, le module officiel de PyPI
+gmic = { path = "roues/gmic-3.6.3.post1-cp312-abi3-linux_aarch64.whl", marker = "platform_machine == 'aarch64'" }

@@ -68,11 +68,35 @@ def commande_executer(args):
     print("✅ terminé")
 
 
+class _Prefixe:
+    """Flux de texte qui met `prefixe` devant chaque ligne : plusieurs nœuds
+    écrivent dans le même journal, chaque ligne dit de quel nœud elle vient.
+    Les processus de calcul du nœud (copies) en héritent."""
+
+    def __init__(self, flux, prefixe):
+        self.flux, self.prefixe, self.debut_de_ligne = flux, prefixe, True
+
+    def write(self, texte):
+        morceaux = []
+        for ligne in texte.splitlines(keepends=True):
+            if self.debut_de_ligne:
+                morceaux.append(self.prefixe)
+            morceaux.append(ligne)
+            self.debut_de_ligne = ligne.endswith("\n")
+        self.flux.write("".join(morceaux))
+        return len(texte)
+
+    def __getattr__(self, nom):
+        return getattr(self.flux, nom)
+
+
 def commande_noeud(args):
-    """Exécute un seul nœud d'après le plan figé par le serveur (plan.json :
-    cliché de la toile et empreintes) ; ses entrées doivent être calculées."""
+    """Exécute un seul nœud d'après le plan figé par le serveur (cliché de
+    la toile et empreintes) ; ses entrées doivent être calculées."""
     import traceback
     from moteur import execution
+    if args.prefixe:
+        sys.stdout, sys.stderr = _Prefixe(sys.stdout, args.prefixe), _Prefixe(sys.stderr, args.prefixe)
     donnees = _donnees(args)
     with open(args.plan, encoding="utf-8") as f:
         plan = json.load(f)
@@ -134,8 +158,9 @@ def ajouter_commandes_toile(sub):
     p = sub.add_parser("noeud", help="exécute un nœud d'après un plan (utilisé par l'interface web)")
     p.add_argument("toile", help="identifiant de la toile")
     p.add_argument("noeud", help="identifiant du nœud")
-    p.add_argument("--plan", required=True, help="plan.json écrit par le serveur")
+    p.add_argument("--plan", required=True, help="plan écrit par le serveur")
     p.add_argument("--donnees", help="dossier des données (toiles et bibliothèque)")
+    p.add_argument("--prefixe", default="", help="texte mis devant chaque ligne écrite (journal partagé)")
     p.set_defaults(func=commande_noeud)
 
     p = sub.add_parser("convertir", help="convertit les travaux de l'ancienne interface en toiles")

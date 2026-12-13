@@ -71,10 +71,24 @@ def _preparer_dossier_sortie(chemin):
         os.mkdir(chemin)
 
 
+# Cœurs que les calculs de ce processus peuvent occuper : ceux que
+# l'ordonnanceur du serveur donne à un nœud, ou le total donné aux calculs du
+# serveur ; à défaut, tous ceux de la machine
+ENV_COEURS = "IMG2SVG2GCODE_COEURS"
+
+
+def coeurs_alloues():
+    """Cœurs que les calculs de ce processus peuvent occuper (voir ENV_COEURS)."""
+    try:
+        coeurs = int(os.environ.get(ENV_COEURS) or 0)
+    except ValueError:
+        coeurs = 0
+    return coeurs if coeurs > 0 else (os.cpu_count() or 1)
+
+
 def _nb_workers(n_taches):
-    """Nombre de workers : limité au nombre de tâches et au nombre de CPU."""
-    cpu = os.cpu_count() or 1
-    return max(1, min(cpu, n_taches))
+    """Nombre de workers : limité au nombre de tâches et aux cœurs alloués."""
+    return max(1, min(coeurs_alloues(), n_taches))
 
 
 # ---------------------------------------------------------------------------

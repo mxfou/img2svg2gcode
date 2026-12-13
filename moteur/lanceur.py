@@ -11,7 +11,8 @@ jamais lui-même : chaque copie part d'un moteur chargé mais intact.
 
 Protocole avec le serveur, une ligne JSON par message :
 - serveur → lanceur (entrée standard) :
-  {"id": n, "argv": [arguments de cli.py], "journal": chemin}
+  {"id": n, "argv": [arguments de cli.py], "journal": chemin, "env": {…}}
+  (`env` : variables d'environnement ajoutées pour ce nœud)
 - lanceur → serveur (sortie standard) : {"pret": true} une fois le moteur
   chargé, puis {"id": n, "pid": pid} au lancement et {"id": n, "code": c}
   à la fin (code de sortie, ou -signal comme pour subprocess).
@@ -97,6 +98,7 @@ def _enfant(demande, a_fermer):
         # une ligne = une écriture, comme `cli.py` lancé par le serveur
         sys.stdout = open(1, "w", encoding="utf-8", errors="backslashreplace", buffering=1, closefd=False)
         sys.stderr = open(2, "w", encoding="utf-8", errors="backslashreplace", buffering=1, closefd=False)
+        os.environ.update(demande.get("env") or {})
         code = _executer_cli(demande["argv"])
     except BaseException:  # noqa: BLE001 — tout finit dans le journal
         with contextlib.suppress(Exception):
@@ -267,10 +269,11 @@ class Lanceur:
             with contextlib.suppress(ProcessLookupError):
                 processus.kill()
 
-    async def lancer(self, argv, journal):
-        """Lance `cli.py <argv>` (sortie ajoutée au fichier `journal`) dans
-        une copie du lanceur ; retourne un `NoeudLance` dès qu'il tourne.
-        `LanceurIndisponible` si ce n'est pas possible."""
+    async def lancer(self, argv, journal, env=None):
+        """Lance `cli.py <argv>` (sortie ajoutée au fichier `journal`, `env`
+        ajouté à l'environnement) dans une copie du lanceur ; retourne un
+        `NoeudLance` dès qu'il tourne. `LanceurIndisponible` si ce n'est pas
+        possible."""
         async with self._verrou:
             if self.pid is None:
                 try:
@@ -282,7 +285,7 @@ class Lanceur:
             self._noeuds[numero] = noeud
             try:
                 self._processus.stdin.write((json.dumps({"id": numero, "argv": [str(a) for a in argv],
-                                                         "journal": str(journal)}) + "\n").encode())
+                                                         "journal": str(journal), "env": env or {}}) + "\n").encode())
                 await self._processus.stdin.drain()
             except (OSError, RuntimeError) as e:
                 self._noeuds.pop(numero, None)

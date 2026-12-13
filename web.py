@@ -11,10 +11,14 @@ Lancement :
 Les données (toiles et bibliothèque d'images) sont rangées par défaut dans
 `~/.local/share/img2svg2gcode` (voir `moteur/donnees.py`).
 
-Les calculs passent par une file d'attente et sont exécutés un par un (un
-nœud occupe déjà tous les cœurs). Chaque nœud tourne dans son propre
-processus (`cli.py noeud`), dans son groupe de processus : on peut l'annuler
-proprement, et un plantage ne fait pas tomber le serveur. Ces processus
+Les calculs passent par une file d'attente et sont exécutés un par un. Dans
+un calcul, les nœuds qui ne dépendent pas les uns des autres tournent en même
+temps, dans la limite des cœurs donnés aux calculs (`IMG2SVG2GCODE_COEURS`,
+par défaut tous) : l'ordonnanceur (`moteur/ordonnanceur.py`) donne à chacun
+des cœurs, qu'il respecte (processus par calque, fils OpenMP de G'MIC), et
+ses lignes du journal commencent par « [nœud] ». Chaque nœud tourne dans son
+propre processus (`cli.py noeud`), dans son groupe de processus : on peut
+l'annuler proprement, et un plantage ne fait pas tomber le serveur. Ces processus
 sont des copies d'un lanceur qui a chargé le moteur une fois pour toutes
 (`moteur/lanceur.py`) : un nœud démarre en quelques millisecondes au lieu
 d'environ 1,5 s. `IMG2SVG2GCODE_LANCEUR=0` revient à un nouveau Python par
@@ -63,7 +67,8 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from moteur import execution, registre
+import img_process as ip
+from moteur import execution, ordonnanceur, registre
 from moteur import toile as mt
 from moteur.donnees import ConflitRevision, Donnees, ModeleExistant
 from moteur.lanceur import Lanceur, LanceurIndisponible
@@ -188,7 +193,7 @@ class Calculs:
         # sont créées dans la boucle du serveur.
         self.files = {}
         self.attente = {"local": [], "reseau": []}  # toiles en attente, dans l'ordre (pour la position)
-        self.processus = {}       # toile -> processus du nœud en cours
+        self.processus = {}       # toile -> {nœud en cours: son processus}
         self.annulations = set()  # toiles dont l'annulation a été demandée
         self.lanceur = None       # moteur.lanceur.Lanceur, s'il est utilisé
 
@@ -242,14 +247,14 @@ class Calculs:
         if not etat or etat["etat"] not in ETATS_ACTIFS:
             raise HTTPException(409, "aucun calcul à annuler")
         self.annulations.add(ident)
-        processus = self.processus.get(ident)
+        processus = self.processus.get(ident) or {}
         attente = next((a for a in self.attente.values() if ident in a), None)
-        if processus is None and attente is not None:  # pas encore commencé
+        if not processus and attente is not None:  # pas encore commencé
             attente.remove(ident)
             etat.update(etat="annule", fin=_maintenant())
             self.ecrire(ident, etat)
-        elif processus is not None:
-            _tuer(processus)
+        for un in list(processus.values()):
+            _tuer(un)
         # appel payant en cours (dans le serveur) : il se termine, puis le calcul s'arrête
 
     async def executeur(self, file):
@@ -292,11 +297,9 @@ class Calculs:
             self.ecrire(ident, etat)
             return
         await run_in_threadpool(Resultats(dossier).nettoyer, set(toile["noeuds"]))
-        fichier_plan = dossier / "plan.json"
-        etat.update(plan=plan["noeuds"], ignores=plan["ignores"])
+        etat.update(plan=plan["noeuds"], ignores=plan["ignores"], actifs=[])
         self.ecrire(ident, etat)
 
-        resultat = "termine"
         with open(dossier / "journal.txt", "ab") as journal:
             def noter(texte):
                 journal.write(f"{texte}\n".encode())
@@ -306,68 +309,146 @@ class Calculs:
                 noter(f"⚠️  nœud {ident_noeud} ignoré : {raison}")
             if not plan["noeuds"]:
                 noter("tout est à jour")
-            for k, noeud in enumerate(plan["noeuds"], 1):
-                if ident in self.annulations:  # annulé entre deux nœuds
-                    resultat = "annule"
-                    break
-                type_noeud = registre.type_noeud(toile["noeuds"][noeud]["type"])
-                noter(f"[{k}/{len(plan['noeuds'])}] {type_noeud.titre} ({noeud})")
-                etat["en_cours"] = noeud
-                self.ecrire(ident, etat)
-                try:  # empreintes recalculées : celles d'après un nœud payant sont maintenant connues
-                    empreintes, lectures, a_faire = await run_in_threadpool(
-                        execution.preparer_noeud, toile, dossier, env, noeud, etat["cible"], etat["forcer"])
-                except ValueError as e:
-                    resultat, etat["erreur"] = "echec", str(e)
-                    break
-                if not a_faire:
-                    noter("   déjà à jour")
-                    code = 0
-                elif type_noeud.payant:
-                    code, message = await run_in_threadpool(
-                        _executer_payant, toile, dossier, env, noeud, empreintes, lectures,
-                        confirmations.get(noeud), noter)
-                else:
-                    fichier_plan.write_text(json.dumps({"toile": toile, "empreintes": empreintes,
-                                                        "lectures": lectures}, ensure_ascii=False),
-                                            encoding="utf-8")
-                    processus = await self.lancer_noeud(
-                        ["noeud", ident, noeud, "--plan", str(fichier_plan), "--donnees", str(self.donnees.racine)],
-                        journal)
-                    self.processus[ident] = processus
-                    if ident in self.annulations:  # annulé pendant le lancement
-                        _tuer(processus)
-                    code = await processus.wait()
-                    self.processus.pop(ident, None)
-                    message = None
-                if ident in self.annulations:
-                    resultat = "annule"
-                elif code == -signal.SIGTERM:
-                    # arrêté de l'extérieur (systemd qui arrête le service) : pas un échec
-                    resultat = "interrompu"
-                elif code != 0:
-                    resultat = "echec"
-                    etat["erreur"] = f"le nœud {noeud} ({type_noeud.titre}) a échoué" + (f" : {message}" if message else "")
-                if resultat != "termine":
-                    break
-                etat["faits"].append(noeud)
-                self.ecrire(ident, etat)
-        etat.update(etat=resultat, fin=_maintenant(), en_cours=None if resultat == "termine" else etat["en_cours"])
+            resultat = await self._ordonnancer(ident, toile, dossier, plan["noeuds"], etat, confirmations,
+                                               journal, noter)
+        etat.update(etat=resultat, fin=_maintenant(), actifs=[],
+                    en_cours=None if resultat == "termine" else etat["en_cours"])
         self.ecrire(ident, etat)
 
-    async def lancer_noeud(self, argv, journal):
+    async def _ordonnancer(self, ident, toile, dossier, plan, etat, confirmations, journal, noter):
+        """Exécute les nœuds du plan, plusieurs à la fois quand ils ne dépendent
+        pas les uns des autres, dans la limite des cœurs donnés aux calculs
+        (voir moteur/ordonnanceur.py) ; retourne l'état final du calcul. Après
+        un échec, plus rien ne démarre et les nœuds en cours finissent (leurs
+        résultats sont gardés) ; une annulation les arrête."""
+        env = self.donnees.env
+        parents = ordonnanceur.parents_dans_le_plan(toile, plan)
+        restants = list(plan)  # pas encore démarrés, dans l'ordre du plan
+        prets = {}             # nœud prêt qui attend des cœurs -> (empreintes, lectures, cœurs utiles)
+        faits, taches, coeurs = set(), {}, {}
+        total = libres = ip.coeurs_alloues()
+        numero, resultat = 0, "termine"
+        try:
+            while True:
+                if resultat == "termine" and ident in self.annulations:
+                    resultat = "annule"
+                nouveaux = resultat == "termine"
+                while nouveaux and resultat == "termine":  # un nœud déjà à jour en libère d'autres
+                    nouveaux = False
+                    for noeud in [n for n in restants if parents[n] <= faits and n not in prets]:
+                        type_noeud = registre.type_noeud(toile["noeuds"][noeud]["type"])
+                        try:  # empreintes recalculées : celles d'après un nœud payant sont maintenant connues
+                            empreintes, lectures, a_faire = await run_in_threadpool(
+                                execution.preparer_noeud, toile, dossier, env, noeud, etat["cible"], etat["forcer"])
+                        except ValueError as e:
+                            numero += 1
+                            noter(f"[{numero}/{len(plan)}] {type_noeud.titre} ({noeud})")
+                            resultat, etat["erreur"], etat["en_cours"] = "echec", str(e), noeud
+                            break
+                        if not a_faire:
+                            numero += 1
+                            noter(f"[{numero}/{len(plan)}] {type_noeud.titre} ({noeud})")
+                            noter("   déjà à jour")
+                            restants.remove(noeud)
+                            faits.add(noeud)
+                            etat["faits"].append(noeud)
+                            nouveaux = True
+                            continue
+                        calques = await run_in_threadpool(execution.calques_en_entree, toile, dossier, noeud,
+                                                          empreintes, lectures)
+                        prets[noeud] = (empreintes, lectures, ordonnanceur.coeurs_utiles(type_noeud, calques, total))
+                if resultat == "termine":
+                    attente = [n for n in restants if n in prets]
+                    locaux = [n for n in attente if prets[n][2] > 0]
+                    parts = dict(zip(locaux, ordonnanceur.repartir(libres, [prets[n][2] for n in locaux])))
+                    for noeud in attente:
+                        part = parts.get(noeud, 0)
+                        if noeud in parts and not part:
+                            continue  # pas de cœur libre : il attend
+                        empreintes, lectures, _ = prets.pop(noeud)
+                        restants.remove(noeud)
+                        numero += 1
+                        titre = registre.type_noeud(toile["noeuds"][noeud]["type"]).titre
+                        noter(f"[{numero}/{len(plan)}] {titre} ({noeud})"
+                              + (f" · {part} cœur{'s' if part > 1 else ''}" if part else ""))
+                        libres -= part
+                        coeurs[noeud] = part
+                        etat["actifs"].append(noeud)
+                        etat["en_cours"] = noeud
+                        tache = asyncio.create_task(self._un_noeud(
+                            ident, toile, dossier, noeud, empreintes, lectures, part, confirmations.get(noeud),
+                            journal, noter))
+                        taches[tache] = noeud
+                self.ecrire(ident, etat)
+                if not taches:
+                    break
+                termines, _ = await asyncio.wait(taches, return_when=asyncio.FIRST_COMPLETED)
+                for tache in termines:
+                    noeud = taches.pop(tache)
+                    libres += coeurs.pop(noeud)
+                    etat["actifs"].remove(noeud)
+                    code, message = tache.result()
+                    if code == 0:
+                        faits.add(noeud)
+                        etat["faits"].append(noeud)
+                    elif resultat != "termine":
+                        pass  # calcul déjà arrêté : le premier motif reste
+                    elif ident in self.annulations:
+                        resultat = "annule"
+                    elif code == -signal.SIGTERM:
+                        # arrêté de l'extérieur (systemd qui arrête le service) : pas un échec
+                        resultat = "interrompu"
+                    else:
+                        titre = registre.type_noeud(toile["noeuds"][noeud]["type"]).titre
+                        resultat, etat["en_cours"] = "echec", noeud
+                        etat["erreur"] = f"le nœud {noeud} ({titre}) a échoué" + (f" : {message}" if message else "")
+        finally:
+            # sortie inattendue : rien ne doit continuer de tourner
+            for processus in list((self.processus.get(ident) or {}).values()):
+                _tuer(processus)
+            if taches:
+                await asyncio.gather(*taches, return_exceptions=True)
+        if resultat == "termine" and restants:  # ne devrait pas arriver : dépendance jamais satisfaite
+            resultat, etat["erreur"] = "echec", f"nœuds jamais prêts : {', '.join(restants)}"
+        return resultat
+
+    async def _un_noeud(self, ident, toile, dossier, noeud, empreintes, lectures, coeurs, confirmation, journal,
+                        noter):
+        """Exécute un nœud : (code de sortie, message d'erreur ou None). Ses
+        lignes du journal commencent par « [nœud] »."""
+        prefixe = f"[{noeud}] "
+        if registre.type_noeud(toile["noeuds"][noeud]["type"]).payant:
+            return await run_in_threadpool(_executer_payant, toile, dossier, self.donnees.env, noeud, empreintes,
+                                           lectures, confirmation, lambda texte: noter(prefixe + texte))
+        fichier_plan = dossier / f".plan-{noeud}.json"
+        fichier_plan.write_text(json.dumps({"toile": toile, "empreintes": empreintes, "lectures": lectures},
+                                           ensure_ascii=False), encoding="utf-8")
+        try:
+            processus = await self.lancer_noeud(
+                ["noeud", ident, noeud, "--plan", str(fichier_plan), "--donnees", str(self.donnees.racine),
+                 "--prefixe", prefixe], journal, {ip.ENV_COEURS: str(coeurs)})
+            self.processus.setdefault(ident, {})[noeud] = processus
+            if ident in self.annulations:  # annulé pendant le lancement
+                _tuer(processus)
+            return await processus.wait(), None
+        finally:
+            (self.processus.get(ident) or {}).pop(noeud, None)
+            fichier_plan.unlink(missing_ok=True)
+
+    async def lancer_noeud(self, argv, journal, env=None):
         """Lance `cli.py <argv>`, sortie ajoutée au fichier ouvert `journal`,
-        dans son propre groupe de processus (annulation propre) : par le
-        lanceur, ou à défaut dans un nouveau Python."""
+        `env` ajouté à son environnement, dans son propre groupe de
+        processus (annulation propre) : par le lanceur, ou à défaut dans un
+        nouveau Python."""
         if self.lanceur is not None:
             try:
-                return await self.lanceur.lancer(argv, journal.name)
+                return await self.lanceur.lancer(argv, journal.name, env)
             except LanceurIndisponible as e:
                 print(f"⚠️  lanceur indisponible ({e}) : nœud lancé dans un nouveau processus", file=sys.stderr)
         return await asyncio.create_subprocess_exec(
             sys.executable, str(RACINE / "cli.py"), *argv,
             stdout=journal, stderr=asyncio.subprocess.STDOUT, cwd=str(RACINE),
-            env=environnement_calcul(), start_new_session=True)
+            env={**environnement_calcul(), **(env or {})}, start_new_session=True)
 
     def marquer_interrompus(self):
         """Au démarrage : les calculs qui tournaient quand le serveur s'est
@@ -1034,7 +1115,7 @@ def creer_app(dossier_donnees=None, local=False, hotes=None, venice=None):
         yield
         for tache in taches:
             tache.cancel()
-        for processus in list(calculs.processus.values()):
+        for processus in [p for noeuds in calculs.processus.values() for p in noeuds.values()]:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(processus.pid, signal.SIGKILL)
         if calculs.lanceur is not None:

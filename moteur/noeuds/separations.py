@@ -29,6 +29,7 @@ def _reglages_normalisation():
 
 class SeparationCmjn(TypeNoeud):
     id = "cmjn"
+    parallelisme = "openmp"
     version = 3
     titre = "Séparation CMJN"
     categorie = "Séparation"
@@ -63,6 +64,7 @@ class SeparationCmjn(TypeNoeud):
 
 class Niveaux(TypeNoeud):
     id = "niveaux"
+    parallelisme = "openmp"
     titre = "Niveaux"
     categorie = "Séparation"
     description = ("Fait de chaque calque plusieurs versions de plus en plus claires (décalées de "
@@ -91,6 +93,7 @@ class Niveaux(TypeNoeud):
 
 class DeformationTramage(TypeNoeud):
     id = "deformation"
+    parallelisme = "openmp"
     titre = "Déformation et tramage"
     categorie = "Séparation"
     description = ("Déforme légèrement chaque calque, d'autant plus que son niveau est clair (rien "
@@ -131,6 +134,7 @@ def _separer_couleurs(args):
 
 class SeparationCouleurs(TypeNoeud):
     id = "separation_couleurs"
+    parallelisme = "openmp"
     version = 3
     titre = "Séparation en couleurs"
     categorie = "Séparation"
@@ -180,6 +184,7 @@ class SeparationCouleurs(TypeNoeud):
 
 class NormalisationCouleurs(TypeNoeud):
     id = "normalisation_couleurs"
+    parallelisme = "openmp"
     version = 2
     titre = "Normalisation par couleur"
     categorie = "Séparation"

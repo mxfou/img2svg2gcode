@@ -14,6 +14,7 @@ from moteur.registre import Port, Reglage, TypeNoeud, enregistrer
 
 class Vectorisation(TypeNoeud):
     id = "autotrace"
+    parallelisme = "calques"
     version = 2
     titre = "Vectorisation (AutoTrace)"
     categorie = "Tracé"
@@ -91,6 +92,7 @@ def vectoriser_potrace(args):
 
 class Contours(TypeNoeud):
     id = "potrace"
+    parallelisme = "calques"
     titre = "Contours (Potrace)"
     categorie = "Tracé"
     description = ("Trace le bord de chaque zone noire (pixels plus foncés que 50 % : un Seuil avant "
@@ -175,6 +177,7 @@ class TailleDessin(TypeNoeud):
 
 class GCode(TypeNoeud):
     id = "gcode"
+    parallelisme = "calques"
     version = 2
     titre = "G-code"
     categorie = "Tracé"
@@ -252,6 +255,7 @@ class GCode(TypeNoeud):
 
 class Rendu(TypeNoeud):
     id = "rendu"
+    parallelisme = "calques"
     version = 3
     titre = "Rendu du G-code"
     categorie = "Tracé"

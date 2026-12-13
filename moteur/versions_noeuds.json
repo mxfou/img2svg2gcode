@@ -9,7 +9,7 @@
  },
  "autotrace": {
   "version": 2,
-  "code": "c8c38b4095bb517e"
+  "code": "68ceb8f374bd0c34"
  },
  "choisir_calques": {
   "version": 1,
@@ -17,11 +17,11 @@
  },
  "cmjn": {
   "version": 3,
-  "code": "14896916234dd5c4"
+  "code": "627f0e050916c76a"
  },
  "deformation": {
   "version": 1,
-  "code": "58c69a19aa2e2a5c"
+  "code": "47ba78a25762795a"
  },
  "fusionner_calques": {
   "version": 1,
@@ -29,15 +29,15 @@
  },
  "gcode": {
   "version": 2,
-  "code": "ea13ea416cda255b"
+  "code": "c9def30184bbcf68"
  },
  "gmic:*": {
   "version": 2,
-  "code": "d63849bbeb582e93"
+  "code": "70e38fda2af1eebe"
  },
  "gmic_libre": {
   "version": 2,
-  "code": "b54a6fa945f1caba"
+  "code": "92345929afa386f7"
  },
  "image": {
   "version": 1,
@@ -45,15 +45,15 @@
  },
  "niveaux": {
   "version": 1,
-  "code": "a3cd1cd43a13299c"
+  "code": "aca9a40d43192fa8"
  },
  "normalisation_couleurs": {
   "version": 2,
-  "code": "c054bf8ee363200a"
+  "code": "9f364338d714cd54"
  },
  "potrace": {
   "version": 1,
-  "code": "9ea6f611ac74b6b0"
+  "code": "96d3b185e7050550"
  },
  "recaler": {
   "version": 1,
@@ -61,15 +61,15 @@
  },
  "remplissage": {
   "version": 1,
-  "code": "ef86fb475e9c9890"
+  "code": "d90c2f8eb56be157"
  },
  "rendu": {
   "version": 3,
-  "code": "c48d758a5e1e4c06"
+  "code": "634ed95b798d92d3"
  },
  "separation_couleurs": {
   "version": 3,
-  "code": "6ab9efce7ebc7386"
+  "code": "4e62d9548a1fe40c"
  },
  "seuil": {
   "version": 1,

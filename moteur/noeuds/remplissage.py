@@ -430,6 +430,7 @@ def remplir(args):
 
 class Remplissage(TypeNoeud):
     id = "remplissage"
+    parallelisme = "calques"
     titre = "Remplissage"
     categorie = "Tracé"
     description = ("Remplit les zones fermées d'un tracé (la sortie de « Contours (Potrace) ») de lignes, de "

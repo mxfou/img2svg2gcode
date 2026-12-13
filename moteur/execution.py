@@ -361,6 +361,17 @@ def executer_noeud(toile, dossier_toile, env, ident, empreintes_plan, journal=pr
     return resultats.enregistrer(ident, temporaire, empreinte, sortie)
 
 
+def calques_en_entree(toile, dossier_toile, ident, empreintes_plan, lectures=None):
+    """Nombre de calques que le nœud recevra (ses entrées sont calculées)."""
+    resultats, lectures, total = Resultats(dossier_toile), lectures or {}, 0
+    for liens in (toile["noeuds"][ident].get("entrees") or {}).values():
+        for lien in liens:
+            source = resultats.lire(lien["noeud"], lectures.get(lien["noeud"]) or empreintes_plan[lien["noeud"]])
+            if source is not None:
+                total += len(source["sorties"].get(lien["port"], []))
+    return total
+
+
 def preparer_noeud(toile, dossier_toile, env, ident, cible=None, forcer=False):
     """Juste avant d'exécuter un nœud du plan : empreintes recalculées (celles
     qui attendaient un nœud payant sont maintenant connues). Retourne

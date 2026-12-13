@@ -167,7 +167,8 @@ export class Plan {
   etatAffiche(id) {
     const ex = this.execution;
     const actif = ex && (ex.etat === "en_cours" || ex.etat === "en_attente");
-    if (actif && ex.en_cours === id) return "calcul";
+    // plusieurs nœuds indépendants calculent en même temps (ancien format : en_cours seul)
+    if (actif && (ex.actifs ?? [ex.en_cours]).includes(id)) return "calcul";
     if (actif && ex.plan?.includes(id) && !ex.faits?.includes(id)) return "prevu";
     if (ex && ex.etat === "echec" && ex.en_cours === id) return "echoue";
     return this.etats[id]?.etat || "jamais";

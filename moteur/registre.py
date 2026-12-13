@@ -287,6 +287,10 @@ class TypeNoeud:
     # Appel payant (Venice) : exécuté dans le serveur, après confirmation du
     # coût, jamais relancé de lui-même (voir moteur.execution)
     payant = False
+    # Cœurs que le nœud sait occuper, pour l'ordonnanceur du serveur :
+    # None (un seul), "calques" (un processus par calque reçu) ou "openmp"
+    # (G'MIC : un processus par calque, et chaque filtre sur plusieurs cœurs)
+    parallelisme = None
     # Fonctions d'img_process dont dépendent les résultats : leur code entre
     # dans la vérification des versions (tests/test_moteur.py).
     fonctions = ()

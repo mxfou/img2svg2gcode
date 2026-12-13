@@ -59,6 +59,7 @@ class FiltreGmic(TypeNoeud):
     """Type de nœud d'un filtre du catalogue G'MIC."""
     version = 2
     categorie = "G'MIC"
+    parallelisme = "openmp"
     entrees = (Port("images", "images", "calques"),)
     sorties = (Port("images", "images", "calques"),)
 
@@ -210,6 +211,7 @@ def _commande_sur_liste(args):
 
 class CommandeLibre(TypeNoeud):
     id = "gmic_libre"
+    parallelisme = "openmp"
     version = 2
     titre = "Commande G'MIC libre"
     categorie = "G'MIC"

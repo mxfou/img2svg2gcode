@@ -210,6 +210,15 @@ def _toile_lente(client):
     return ident
 
 
+def _processus_en_cours(calculs, ident):
+    """Le processus du nœud en cours de la toile, dès qu'il est lancé."""
+    for _ in range(50):
+        if calculs.processus.get(ident):
+            return next(iter(calculs.processus[ident].values()))
+        time.sleep(0.1)
+    raise AssertionError("aucun nœud lancé")
+
+
 def test_annulation(client):
     ident = _toile_lente(client)
     debut = time.monotonic()
@@ -223,12 +232,7 @@ def test_arret_exterieur_marque_interrompu(client):
     """systemd qui arrête le service envoie SIGTERM à tout le groupe : le
     calcul est interrompu, pas en échec."""
     ident = _toile_lente(client)
-    calculs = client.app.state.calculs
-    for _ in range(50):
-        if ident in calculs.processus:
-            break
-        time.sleep(0.1)
-    os.killpg(calculs.processus[ident].pid, signal.SIGTERM)
+    os.killpg(_processus_en_cours(client.app.state.calculs, ident).pid, signal.SIGTERM)
     assert _attendre(client, ident)["etat"] == "interrompu"
 
 
@@ -261,11 +265,7 @@ def test_lanceur_arrete_en_plein_calcul(client):
     calcul est interrompu, et le calcul suivant relance un lanceur."""
     ident = _toile_lente(client)
     calculs = client.app.state.calculs
-    for _ in range(50):
-        if ident in calculs.processus:
-            break
-        time.sleep(0.1)
-    noeud, premier = calculs.processus[ident].pid, calculs.lanceur.pid
+    noeud, premier = _processus_en_cours(calculs, ident).pid, calculs.lanceur.pid
     os.kill(premier, signal.SIGKILL)
     assert _attendre(client, ident)["etat"] == "interrompu"
     for _ in range(50):  # plus rien dans le groupe du nœud (sleep compris)
@@ -297,6 +297,67 @@ def test_sans_lanceur(tmp_path, monkeypatch):
         c.post(f"/api/toiles/{ident}/executer", json={})
         assert _attendre(c, ident)["etat"] == "termine"
         assert c.get(f"/api/toiles/{ident}/journal.txt").text.count("terminé en") == 2
+
+
+def _toile_branches(client, commandes):
+    """Image → une commande G'MIC libre par branche ({nœud: commande})."""
+    image = _image(client)["id"]
+    noeuds = {"image": {"type": "image", "position": [0, 0], "reglages": {"image": image}}}
+    for k, (nom, commande) in enumerate(commandes.items()):
+        noeuds[nom] = {"type": "gmic_libre", "position": [300, 150 * k], "reglages": {"commande": commande},
+                       "entrees": {"images": [{"noeud": "image", "port": "image"}]}}
+    return client.post("/api/toiles", json={"toile": {"format": 1, "nom": "branches", "noeuds": noeuds}}).json()["id"]
+
+
+def _actifs(client, ident, nombre, delai=60):
+    """Nœuds en cours dès qu'ils sont `nombre` à calculer en même temps."""
+    fin = time.monotonic() + delai
+    while time.monotonic() < fin:
+        execution = client.get(f"/api/toiles/{ident}").json()["execution"]
+        if execution and len(execution.get("actifs") or []) == nombre:
+            return set(execution["actifs"])
+        time.sleep(0.1)
+    raise AssertionError(f"jamais {nombre} nœuds en même temps")
+
+
+def test_branches_en_parallele(tmp_path, monkeypatch):
+    """Deux branches indépendantes calculent en même temps, chacune avec sa
+    part des cœurs (ici 2 en tout), et leurs lignes du journal sont marquées."""
+    monkeypatch.setenv("IMG2SVG2GCODE_COEURS", "2")
+    with TestClient(web.creer_app(tmp_path / "d", local=True), headers=ENTETES) as c:
+        lent = 'e coeurs=$IMG2SVG2GCODE_COEURS x "sleep 3"'
+        ident = _toile_branches(c, {"lent1": lent, "lent2": lent})
+        c.post(f"/api/toiles/{ident}/executer", json={})
+        assert _actifs(c, ident, 2) == {"lent1", "lent2"}
+        execution = _attendre(c, ident)
+        assert execution["etat"] == "termine" and sorted(execution["faits"]) == ["image", "lent1", "lent2"]
+        assert execution["actifs"] == []
+        journal = c.get(f"/api/toiles/{ident}/journal.txt").text
+        assert "(lent1) · 1 cœur" in journal and "(lent2) · 1 cœur" in journal
+        assert journal.count("coeurs=1") == 2
+        assert "[lent1]    terminé en" in journal and "[lent2]    terminé en" in journal
+
+
+def test_echec_d_une_branche(client):
+    """Une branche qui échoue arrête le calcul, mais l'autre, déjà lancée,
+    finit et garde son résultat."""
+    ident = _toile_branches(client, {"casse": "commande_qui_n_existe_pas", "lent": 'x "sleep 2"'})
+    client.post(f"/api/toiles/{ident}/executer", json={})
+    execution = _attendre(client, ident)
+    assert execution["etat"] == "echec" and execution["en_cours"] == "casse" and "lent" in execution["faits"]
+    etats = client.get(f"/api/toiles/{ident}").json()["etats"]
+    assert etats["lent"]["etat"] == "a_jour" and etats["casse"]["etat"] == "jamais"
+
+
+def test_annulation_de_deux_branches(client):
+    ident = _toile_branches(client, {"a": 'x "sleep 30"', "b": 'x "sleep 30"'})
+    client.post(f"/api/toiles/{ident}/executer", json={})
+    _actifs(client, ident, 2)
+    debut = time.monotonic()
+    assert client.post(f"/api/toiles/{ident}/annuler").status_code == 200
+    execution = _attendre(client, ident)
+    assert execution["etat"] == "annule" and time.monotonic() - debut < 10
+    assert not client.app.state.calculs.processus.get(ident)
 
 
 def test_calcul_en_cours_au_demarrage_marque_interrompu(tmp_path):

@@ -870,3 +870,28 @@ def test_rendu_dessin_svg(donnees):
     assert p_noir[:, 1].min() >= 10 - 0.01 and p_noir[:, 1].max() <= hauteur - 10 + 0.01
     assert abs(np.ptp(p_rouge[:, 0]) - 100) < 2 and np.ptp(p_noir[:, 0]) > 150
 
+
+
+def test_repartition_des_coeurs(monkeypatch):
+    """Un cœur à chaque nœud prêt, puis le reste à ceux qui savent l'occuper ;
+    un nœud respecte les cœurs reçus (processus par calque, fils OpenMP)."""
+    import img_process as ip
+    from moteur.noeuds.outils import fils_openmp
+    from moteur.ordonnanceur import coeurs_utiles, repartir
+    assert repartir(4, [4]) == [4]
+    assert repartir(4, [1, 1, 1]) == [1, 1, 1]
+    assert repartir(4, [4, 1, 1]) == [2, 1, 1]
+    assert repartir(4, [2, 4]) == [2, 2]
+    assert repartir(2, [1, 1, 1]) == [1, 1, 0]
+    assert repartir(0, [3]) == [0]
+    types = registre.types()
+    assert coeurs_utiles(types["autotrace"], 3, 4) == 3 and coeurs_utiles(types["autotrace"], 9, 4) == 4
+    assert coeurs_utiles(types["seuil"], 9, 4) == 1
+    assert coeurs_utiles(types["gmic:fx_engrave"], 1, 4) == 4
+    assert coeurs_utiles(types["venice_detourer"], 1, 4) == 0
+    # sans allocation : tous les cœurs de la machine, G'MIC choisit ses fils
+    monkeypatch.delenv(ip.ENV_COEURS, raising=False)
+    assert ip._nb_workers(1000) == os.cpu_count() and fils_openmp(1) is None
+    monkeypatch.setenv(ip.ENV_COEURS, "3")
+    assert ip._nb_workers(10) == 3 and ip._nb_workers(2) == 2
+    assert fils_openmp(3) == 1 and fils_openmp(1) == 3

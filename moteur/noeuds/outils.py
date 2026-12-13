@@ -1,5 +1,8 @@
 """Outils communs aux nœuds : exécution parallèle, versions pour les empreintes."""
 
+import contextlib
+import ctypes
+import os
 from concurrent.futures import ProcessPoolExecutor
 
 import img_process as ip
@@ -17,15 +20,41 @@ def versions_gmic():
     return {**versions("gmic"), "bibliotheque": "integree"}
 
 
+def fils_openmp(processus):
+    """Fils OpenMP de chaque processus de calcul quand `processus` se
+    partagent les cœurs alloués au nœud ; None sans allocation (G'MIC prend
+    alors tous les cœurs de la machine)."""
+    if not os.environ.get(ip.ENV_COEURS):
+        return None
+    return max(1, ip.coeurs_alloues() // max(1, processus))
+
+
+def limiter_openmp(fils):
+    """Initialiseur des processus de calcul : `fils` fils OpenMP pour G'MIC.
+    G'MIC prend sinon tous les cœurs à sa création, sauf si OMP_NUM_THREADS
+    existe ; la bibliothèque OpenMP, déjà chargée, est réglée directement."""
+    if fils is None:
+        return
+    os.environ["OMP_NUM_THREADS"] = str(fils)
+    with contextlib.suppress(OSError, AttributeError):
+        ctypes.CDLL("libgomp.so.1").omp_set_num_threads(fils)
+
+
+def _travailleur_gmic(fils):
+    limiter_openmp(fils)
+    ip._init_gmic_worker()
+
+
 def executer_gmic(taches, libelle):
     """Exécute des commandes G'MIC complètes (lecture et écriture comprises)
     en parallèle, une instance G'MIC par processus. `taches` : liste de
     (commande, message affiché à la fin)."""
     if not taches:
         return
-    print(f"{libelle} : {len(taches)} fichiers sur {ip._nb_workers(len(taches))} processus")
-    with ProcessPoolExecutor(max_workers=ip._nb_workers(len(taches)),
-                             initializer=ip._init_gmic_worker) as pool:
+    processus = ip._nb_workers(len(taches))
+    print(f"{libelle} : {len(taches)} fichiers sur {processus} processus")
+    with ProcessPoolExecutor(max_workers=processus, initializer=_travailleur_gmic,
+                             initargs=(fils_openmp(processus),)) as pool:
         for _ in pool.map(ip._gmic_run_task, taches):
             pass
 
@@ -35,7 +64,9 @@ def executer_en_parallele(fonction, taches):
     résultats dans l'ordre des tâches."""
     if not taches:
         return []
-    with ProcessPoolExecutor(max_workers=ip._nb_workers(len(taches))) as pool:
+    processus = ip._nb_workers(len(taches))
+    with ProcessPoolExecutor(max_workers=processus, initializer=limiter_openmp,
+                             initargs=(fils_openmp(processus),)) as pool:
         return list(pool.map(fonction, taches))
 
 

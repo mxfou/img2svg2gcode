@@ -68,7 +68,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 import img_process as ip
-from moteur import execution, ordonnanceur, registre
+from moteur import execution, ordonnanceur, registre, traceur
 from moteur import toile as mt
 from moteur.donnees import ConflitRevision, Donnees, ModeleExistant
 from moteur.lanceur import Lanceur, LanceurIndisponible
@@ -1157,11 +1157,15 @@ async def route_miniature(request):
     return FileResponse(cache, headers={"Cache-Control": "max-age=31536000, immutable"})
 
 
-async def route_zip_gcode(request):
-    """G-code du résultat à jour (ou le plus récent) d'un nœud : ?noeud=id."""
+ENV_TRACEUR = "IMG2SVG2GCODE_TRACEUR"  # adresse de la page du traceur n°5 (http://hôte:port)
+
+
+async def _gcode_du_noeud(request, noeud):
+    """(toile, [(calque, nom exporté, texte exporté)]) des G-code du résultat
+    à jour (ou le plus récent) du nœud `noeud` : noms
+    <dessin>_<couleur>_<vitesse>.gcode et source (la toile) dans l'en-tête."""
     donnees = request.app.state.donnees
     ident = _ident(request)
-    noeud = request.query_params.get("noeud", "")
     toile = donnees.lire(ident)
     if noeud not in toile["noeuds"]:
         raise HTTPException(404, "nœud inconnu")
@@ -1170,18 +1174,95 @@ async def route_zip_gcode(request):
     gcodes = (resultat or {}).get("sorties", {}).get("gcode", [])
     if not gcodes:
         raise HTTPException(404, "aucun G-code pour ce nœud")
+    dessin = toile["nom"] or ident
+
+    def lire():
+        fichiers, noms = [], set()
+        for calque in gcodes:
+            texte = (Path(resultat["dossier"]) / calque["fichier"]).read_text(encoding="utf-8")
+            if not traceur.est_pret(texte):  # ancien G-code (conversion) : tel quel
+                fichiers.append((calque["nom"], calque["fichier"], texte))
+                continue
+            encre_ = calque.get("meta", {}).get("encre") or {}
+            vitesse = calque.get("meta", {}).get("traceur", {}).get("vitesse", 0)
+            nom = traceur.nom_export(dessin, encre_.get("hex"), vitesse, encre_.get("nom") or calque["nom"])
+            if nom in noms:  # deux encres de même couleur
+                nom = traceur.nom_export(f"{dessin}_{calque['nom']}", encre_.get("hex"), vitesse)
+            noms.add(nom)
+            fichiers.append((calque["nom"], nom, traceur.exporter(texte, dessin)))
+        return fichiers
+    return toile, await run_in_threadpool(lire)
+
+
+async def route_zip_gcode(request):
+    """G-code du résultat à jour (ou le plus récent) d'un nœud : ?noeud=id,
+    prêts pour le traceur (noms et source de l'export)."""
+    toile, fichiers = await _gcode_du_noeud(request, request.query_params.get("noeud", ""))
 
     def compresser():
         tampon = io.BytesIO()
         with zipfile.ZipFile(tampon, "w", zipfile.ZIP_DEFLATED) as archive:
-            for calque in gcodes:
-                archive.write(Path(resultat["dossier"]) / calque["fichier"], calque["fichier"])
+            for _, nom, texte in fichiers:
+                archive.writestr(nom, texte)
             archive.writestr("toile.json", json.dumps(toile, ensure_ascii=False, indent=1))
         return tampon.getvalue()
     contenu = await run_in_threadpool(compresser)
-    nom = re.sub(r"[^A-Za-z0-9_.-]+", "_", toile["nom"] or ident).strip("_") or ident
+    nom = re.sub(r"[^A-Za-z0-9_.-]+", "_", toile["nom"] or _ident(request)).strip("_") or _ident(request)
     return Response(contenu, media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="gcode-{nom}.zip"'})
+
+
+async def route_gcode_export(request):
+    """Un G-code tel qu'il part au traceur : ?noeud=id&calque=nom."""
+    _, fichiers = await _gcode_du_noeud(request, request.query_params.get("noeud", ""))
+    calque = request.query_params.get("calque", "")
+    trouve = next((f for f in fichiers if f[0] == calque), None)
+    if trouve is None:
+        raise HTTPException(404, "G-code inconnu")
+    _, nom, texte = trouve
+    ascii_ = re.sub(r'[^\x20-\x7e]|["\\]', "_", nom)  # pour les outils qui ignorent filename*
+    return Response(texte.encode("utf-8"), media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{ascii_}"; '
+                                                    f"filename*=UTF-8''{urllib.parse.quote(nom)}"})
+
+
+def adresse_traceur():
+    """Adresse de la page du traceur n°5 (`IMG2SVG2GCODE_TRACEUR`), ou ""."""
+    return os.environ.get(ENV_TRACEUR, "").strip().rstrip("/")
+
+
+async def route_traceur(request):
+    """Le traceur n°5 est-il configuré (adresse de sa page) ?"""
+    adresse = adresse_traceur()
+    return JSONResponse({"configure": bool(adresse),
+                         "hote": urllib.parse.urlsplit(adresse).hostname if adresse else None})
+
+
+async def route_traceur_envoyer(request):
+    """Envoie au traceur n°5 les G-code d'un nœud ({"noeud": id}) : ils
+    arrivent dans sa page, groupe « G-code prêts pour le traceur ». Le
+    serveur n'écrit qu'à l'adresse configurée."""
+    adresse = adresse_traceur()
+    if not adresse:
+        raise HTTPException(404, f"traceur non configuré ({ENV_TRACEUR})")
+    corps = await _corps_json(request)
+    _, fichiers = await _gcode_du_noeud(request, str(corps.get("noeud", "")))
+
+    def envoyer():
+        import requests
+        envois = []
+        for _, nom, texte in fichiers:
+            try:
+                reponse = requests.post(f"{adresse}/televerser", params={"nom": nom}, data=texte.encode("utf-8"),
+                                        headers={"X-Machines": "page"}, timeout=120)
+                valeur = reponse.json()
+                ok = bool(reponse.ok and valeur.get("ok"))
+                envois.append({"nom": nom, "ok": ok, "erreur": None if ok else valeur.get("erreur") or reponse.reason})
+            except (requests.RequestException, ValueError) as e:
+                envois.append({"nom": nom, "ok": False, "erreur": f"traceur injoignable ({type(e).__name__})"})
+        return envois
+    envois = await run_in_threadpool(envoyer)
+    return JSONResponse({"envois": envois}, status_code=200 if all(e["ok"] for e in envois) else 502)
 
 
 async def erreur_http(request, exc):
@@ -1252,6 +1333,9 @@ def creer_app(dossier_donnees=None, local=False, hotes=None, venice=None):
         Route(f"/api/toiles/{t}/evenements", route_evenements),
         Route(f"/api/toiles/{t}/journal.txt", route_journal_brut),
         Route(f"/api/toiles/{t}/gcode.zip", route_zip_gcode),
+        Route(f"/api/toiles/{t}/gcode", route_gcode_export),
+        Route(f"/api/toiles/{t}/traceur", route_traceur_envoyer, methods=["POST"]),
+        Route("/api/traceur", route_traceur),
         Route(f"/api/toiles/{t}/ancien/{{fichier:str}}", route_ancien),
         Route(f"/api/toiles/{t}/resultats/{{noeud:str}}/{{empreinte:str}}/{{fichier:str}}", route_fichier),
         Route(f"/api/toiles/{t}/miniatures/{{noeud:str}}/{{empreinte:str}}/{{fichier:str}}", route_miniature),

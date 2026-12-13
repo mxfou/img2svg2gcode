@@ -1456,7 +1456,9 @@ def _parser_gcode(chemin_fichier):
     Parse un fichier G-code et retourne `(traces, deplacements, y_inverse)` :
       - traces : liste de (x0, y0, x1, y1) pour les mouvements en écriture
       - deplacements : liste de (x0, y0, x1, y1) pour les mouvements à vide
-      - y_inverse : True si le fichier contient `MARQUEUR_Y_INVERSE`
+      - y_inverse : True si le Y du fichier monte (vers le fond du traceur) :
+        G-code « prêt » du traceur n°5 (`; traceur5:` en tête), ou ancien
+        G-code avec `MARQUEUR_Y_INVERSE`
 
     Le critère "en écriture" est : Z <= 0 (les déplacements ont Z > 0).
     """
@@ -1469,7 +1471,7 @@ def _parser_gcode(chemin_fichier):
 
     with open(chemin_fichier, "r") as f:
         for ligne in f:
-            if ligne.startswith(MARQUEUR_Y_INVERSE):
+            if ligne.startswith(MARQUEUR_Y_INVERSE) or ligne.startswith("; traceur5:"):
                 y_inverse = True
             # Suppression des commentaires
             if ";" in ligne:

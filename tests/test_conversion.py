@@ -58,7 +58,8 @@ def test_conversion_des_differents_formats(tmp_path):
     assert cmjn["nom"] == "20261002-112057-697d19.jpg" and cmjn["cree"] == "2026-10-02T11:20:57"
     assert cmjn["noeuds"]["niveaux"]["reglages"]["nombre"] == 3
     assert cmjn["noeuds"]["gravure"]["reglages"]["radius"] == 0.6
-    attendu = {"taille_mode": "mm_par_px", "taille_valeur": 0.25, "inverser_y": True, "nettoyage": 5.0}
+    attendu = {"taille_mode": "mm_par_px", "taille_valeur": 0.25, "nettoyage": 5.0}
+    assert "inverser_y" not in cmjn["noeuds"]["gcode"]["reglages"]  # sans objet : le Y est toujours retourné
     assert {cle: cmjn["noeuds"]["gcode"]["reglages"][cle] for cle in attendu} == attendu
     assert cmjn["noeuds"]["image"]["reglages"]["cote_max"] == 0
     ancien = donnees.dossier_toile(rapport["20261002-112057-697d19"]["toile"]) / "ancien"

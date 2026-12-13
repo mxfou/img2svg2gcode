@@ -7,6 +7,7 @@ import potrace
 from PIL import Image
 
 import img_process as ip
+from moteur import traceur
 from moteur.execution import versions
 from moteur.noeuds.outils import encre, executer_en_parallele
 from moteur.registre import Port, Reglage, TypeNoeud, enregistrer
@@ -126,23 +127,24 @@ class Contours(TypeNoeud):
 
 
 def _preparer_encre(args):
-    """Worker : tracé optimisé (SVG en mm) et G-code d'une encre. Retourne
-    False si aucun trait ne reste après le nettoyage."""
-    (nom, fichiers, facteur, nettoyage, approximation, dossier,
-     hauteur_deplacement, hauteur_ecriture, inverser_y) = args
+    """Worker : tracé optimisé (SVG en mm) et G-code « prêt » du traceur
+    d'une encre (voir moteur/traceur.py). Retourne le bilan du G-code, ou
+    None si aucun trait ne reste après le nettoyage."""
+    nom, fichiers, facteur, nettoyage, approximation, dossier, r, encre_ = args
     resultat = ip.optimiser_traces(fichiers, facteur, nettoyage, approximation, nom)
     if resultat is None:
-        return False
+        return None
     segments = resultat["segments"]
     ip._ecrire_svg_segments(os.path.join(dossier, f"{nom}.svg"), segments, resultat["attributs_svg"])
-    lignes = ip.lignes_gcode(
+    places = traceur.placer(
         [(float(s.start.real), float(s.start.imag), float(s.end.real), float(s.end.imag)) for s in segments],
-        resultat["meme_point_final"], float(resultat["attributs_svg"]["height"]),
-        hauteur_deplacement, hauteur_ecriture, inverser_y)
+        float(resultat["attributs_svg"]["height"]), r["feuille"], r["orientation"], r["marge"])
+    texte, bilan = traceur.texte_gcode(places, resultat["meme_point_final"], r["z_leve"], r["z_pose"],
+                                       r["vitesse"], encre_.get("nom") or nom, encre_.get("hex"))
     with open(os.path.join(dossier, f"{nom}.gcode"), "w", encoding="utf-8") as f:
-        f.writelines(lignes)
+        f.write(texte)
     print(f"gcode : {nom} → terminé")
-    return True
+    return bilan
 
 
 def reglages_taille(remplace_par=""):
@@ -178,12 +180,14 @@ class TailleDessin(TypeNoeud):
 class GCode(TypeNoeud):
     id = "gcode"
     parallelisme = "calques"
-    version = 2
+    version = 3
     titre = "G-code"
     categorie = "Tracé"
     description = ("Met les tracés à la taille du dessin (ses réglages, ou l'entrée taille si elle est "
-                   "branchée), supprime les traits trop courts, ordonne les "
-                   "traits pour réduire les déplacements à vide et écrit un G-code par encre.")
+                   "branchée), supprime les traits trop courts, ordonne les traits pour réduire les "
+                   "déplacements à vide et écrit un G-code par encre, « prêt » pour le traceur n°5 : le "
+                   "dessin part du coin bas gauche de la feuille (calée au coin de la machine), à la marge "
+                   "choisie, avec son bilan (longueurs, durée) en tête du fichier.")
     entrees = (Port("traces", "traces", "tracés"),
                Port("taille", "taille", "taille du dessin", multiple=False, optionnel=True))
     sorties = (Port("gcode", "gcode", "G-code"), Port("traces", "traces", "tracés en mm"))
@@ -192,12 +196,21 @@ class GCode(TypeNoeud):
         Reglage("nettoyage", "longueur min des traits (mm)", "reel", 1.0, 0, 50, 0.1),
         Reglage("approximation", "longueur des segments d'approximation des courbes (mm)", "reel", 0.5,
                 0.01, 2, 0.01),
-        Reglage("hauteur_deplacement", "hauteur de déplacement à vide (mm)", "reel", 3.0, 1, 15, 1),
-        Reglage("hauteur_ecriture", "hauteur d'écriture (mm)", "reel", -4.0, -10, 0, 0.1),
-        Reglage("inverser_y", "inverser l'axe Y (origine en bas à gauche, convention CNC)", "booleen", False),
+        Reglage("feuille", "feuille", "option", "A3", choix=(("A3", "A3 (297 × 420)"), ("A4", "A4 (210 × 297)"),
+                                                             ("A5", "A5 (148 × 210)"))),
+        Reglage("orientation", "orientation de la feuille", "option", "portrait",
+                choix=(("portrait", "portrait"), ("paysage", "paysage"))),
+        Reglage("marge", "marge (mm)", "reel", 0.0, 0, 200, 1,
+                aide="écart entre le coin bas gauche de la feuille et celui du dessin"),
+        Reglage("vitesse", "avance d'écriture (mm/min)", "reel", 3500.0, 100, traceur.VITESSE_MAX, 100,
+                aide="celle du stylo ; la page du traceur l'ajuste en direct (10 à 200 %)"),
+        Reglage("z_leve", "stylo levé : Z (mm)", "reel", 3.0, 0.1, 6, 0.1,
+                aide="la page du traceur remplace les deux Z par les hauteurs du stylo du jour"),
+        Reglage("z_pose", "stylo posé : Z (mm)", "reel", -3.0, -6, 0, 0.1),
     )
     fonctions = (reglages_taille, _preparer_encre, ip.optimiser_traces, ip._construire_arbre,
-                 ip._ecrire_svg_segments, ip.lignes_gcode, ip._nombre_gcode)
+                 ip._ecrire_svg_segments, traceur.nombre, traceur.dimensions_feuille, traceur._borne,
+                 traceur.placer, traceur.commandes, traceur._trapeze, traceur.bilan, traceur.texte_gcode)
 
     def empreinte_extra(self, reglages, env):
         return versions("svgpathtools", "scipy", "numpy")
@@ -239,24 +252,29 @@ class GCode(TypeNoeud):
         for calque in calques:  # un G-code par encre, ses calques dans l'ordre reçu
             groupes.setdefault(encre(calque), []).append(calque)
         print(f"G-code de {len(groupes)} encres, {facteur:.6g} mm par unité du tracé")
-        produits = executer_en_parallele(_preparer_encre, [
+        encres = {nom: membres[0]["meta"].get("encre") or {"nom": nom} for nom, membres in groupes.items()}
+        reglages = {c: r[c] for c in ("feuille", "orientation", "marge", "vitesse", "z_leve", "z_pose")}
+        bilans = executer_en_parallele(_preparer_encre, [
             (nom, [c["chemin"] for c in membres], facteur, r["nettoyage"], r["approximation"],
-             str(ctx.dossier), r["hauteur_deplacement"], r["hauteur_ecriture"], r["inverser_y"])
+             str(ctx.dossier), reglages, encres[nom])
             for nom, membres in groupes.items()])
-        for (nom, membres), produit in zip(groupes.items(), produits):
-            if not produit:
+        largeur_f, hauteur_f = traceur.dimensions_feuille(r["feuille"], r["orientation"])
+        for nom, bilan in zip(groupes, bilans):
+            if bilan is None:
                 ctx.avertir(f"{nom} : aucun trait après le nettoyage")
                 continue
-            meta = {"encre": membres[0]["meta"].get("encre") or {"nom": nom}}
+            meta = {"encre": encres[nom], "traceur": {"vitesse": r["vitesse"], "bilan": bilan}}
             ctx.ajouter("gcode", f"{nom}.gcode", nom, meta)
-            ctx.ajouter("traces", f"{nom}.svg", nom, meta)
+            ctx.ajouter("traces", f"{nom}.svg", nom, {"encre": encres[nom]})
         ctx.infos["facteur_mm"] = facteur
+        ctx.infos["feuille"] = {"format": r["feuille"], "orientation": r["orientation"],
+                                "largeur_mm": largeur_f, "hauteur_mm": hauteur_f, "marge_mm": r["marge"]}
 
 
 class Rendu(TypeNoeud):
     id = "rendu"
     parallelisme = "calques"
-    version = 3
+    version = 4
     titre = "Rendu du G-code"
     categorie = "Tracé"
     description = ("Dessine ce que tracera la machine : une image par encre et leur superposition, "

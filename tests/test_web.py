@@ -5,6 +5,7 @@ import json
 import os
 import signal
 import time
+import urllib.parse
 import zipfile
 
 import numpy as np
@@ -162,7 +163,13 @@ def test_execution_complete(client, capfd):
     url = f"/api/toiles/{ident}/miniatures/separation/{separation['empreinte']}/{luminosite}"
     assert client.get(url).status_code == 200
     archive = zipfile.ZipFile(io.BytesIO(client.get(f"/api/toiles/{ident}/gcode.zip?noeud=gcode").content))
-    assert sorted(archive.namelist()) == ["couleur1_c81e1e.gcode", "couleur2_2828b4.gcode", "toile.json"]
+    # G-code « prêts » pour le traceur n°5 : <dessin>_<couleur>_<vitesse>.gcode, la toile pour source
+    assert sorted(archive.namelist()) == ["pont bleu_2828b4_3500.gcode", "pont bleu_c81e1e_3500.gcode", "toile.json"]
+    assert archive.read("pont bleu_c81e1e_3500.gcode").decode().startswith("; traceur5: 1\n; source: pont bleu.png\n")
+    reponse = client.get(f"/api/toiles/{ident}/gcode?noeud=gcode&calque=couleur1_c81e1e")
+    assert "pont%20bleu_c81e1e_3500.gcode" in reponse.headers["content-disposition"]
+    assert reponse.text == archive.read("pont bleu_c81e1e_3500.gcode").decode()
+    assert client.get(f"/api/toiles/{ident}/gcode?noeud=gcode&calque=inconnu").status_code == 404
     assert client.get(f"/api/toiles/{ident}/gcode.zip?noeud=rendu").status_code == 404
     # la liste montre la superposition rendue
     assert "/miniatures/rendu/" in client.get("/api/toiles").json()[0]["apercu"]
@@ -178,6 +185,47 @@ def test_execution_complete(client, capfd):
         message = next(json.loads(ligne[6:]) for ligne in flux.iter_lines() if ligne.startswith("data: "))
     assert message["revision"] == 2 and message["etats"]["rendu"]["etat"] == "a_jour"
     assert "[1/1] Engrave (gravure)" in "\n".join(message["lignes"])
+
+
+def test_envoi_au_traceur(tmp_path, monkeypatch):
+    """Les G-code partent à la page du traceur n°5 (POST /televerser, en-tête
+    X-Machines: page), à l'adresse configurée seulement."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    recus = []
+
+    class Traceur(BaseHTTPRequestHandler):
+        def do_POST(self):
+            corps = self.rfile.read(int(self.headers["Content-Length"]))
+            recus.append((self.path, self.headers.get("X-Machines"), corps.decode()))
+            reponse = json.dumps({"ok": True, "valeur": {}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(reponse)))
+            self.end_headers()
+            self.wfile.write(reponse)
+
+        def log_message(self, *_):
+            pass
+
+    serveur = HTTPServer(("127.0.0.1", 0), Traceur)
+    threading.Thread(target=serveur.serve_forever, daemon=True).start()
+    try:
+        with TestClient(web.creer_app(tmp_path / "d", local=True), headers=ENTETES) as c:
+            ident = _toile(c, separation={"palette": ["#c81e1e", "#2828b4"]}, gcode={"taille_valeur": 60.0})
+            c.post(f"/api/toiles/{ident}/executer", json={})
+            assert _attendre(c, ident)["etat"] == "termine"
+            assert c.get("/api/traceur").json() == {"configure": False, "hote": None}
+            assert c.post(f"/api/toiles/{ident}/traceur", json={"noeud": "gcode"}).status_code == 404
+            monkeypatch.setenv("IMG2SVG2GCODE_TRACEUR", f"http://127.0.0.1:{serveur.server_port}/")
+            assert c.get("/api/traceur").json() == {"configure": True, "hote": "127.0.0.1"}
+            reponse = c.post(f"/api/toiles/{ident}/traceur", json={"noeud": "gcode"})
+            assert reponse.status_code == 200 and all(e["ok"] for e in reponse.json()["envois"])
+    finally:
+        serveur.shutdown()
+    assert sorted(urllib.parse.unquote(r[0]) for r in recus) == [
+        "/televerser?nom=pont+bleu_2828b4_3500.gcode", "/televerser?nom=pont+bleu_c81e1e_3500.gcode"]
+    assert all(r[1] == "page" and r[2].startswith("; traceur5: 1\n; source: pont bleu.png\n") for r in recus)
 
 
 def test_execution_d_un_noeud_et_echec(client):

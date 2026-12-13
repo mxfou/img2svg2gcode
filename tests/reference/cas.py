@@ -27,7 +27,8 @@ FICHIER_EMPREINTES = Path(__file__).with_name("empreintes.json")
 CAS = {
     "cmjn_defaut": ("cmjn", {}),
     "cmjn_3_niveaux": ("cmjn", {"niveaux": {"nombre": 3}}),
-    "cmjn_y_inverse": ("cmjn", {"gcode": {"inverser_y": True}}),
+    "cmjn_a4_paysage_marge": ("cmjn", {"gcode": {"feuille": "A4", "orientation": "paysage", "marge": 15,
+                                                 "vitesse": 5000}}),
     "couleurs_auto": ("couleurs", {}),
     "couleurs_palette": ("couleurs", {"separation": {"palette": ["#1e1814", "#0279c4", "#d8322a", "#e8c547"]}}),
     "couleurs_x2": ("couleurs", {"separation": {"agrandissement": 2.0}}),

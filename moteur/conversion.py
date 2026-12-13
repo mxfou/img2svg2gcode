@@ -33,8 +33,7 @@ DEFAUTS_COULEURS = {
     "redimensionner_facteur_echelle": 1.0, "redimensionner_taille_nettoyage": 1.0,
 }
 DEFAUTS_COMMUNS = {
-    "redimensionner_taille_approximation": 0.5, "gcode_hauteur_deplacement": 2.0, "gcode_hauteur_ecriture": -2.0,
-    "gcode_inverser_y": False, "previsualiser_dpi": 150, "previsualiser_marge_mm": 10.0,
+    "redimensionner_taille_approximation": 0.5, "previsualiser_dpi": 150, "previsualiser_marge_mm": 10.0,
     "previsualiser_epaisseur_trait_mm": 0.5, "previsualiser_afficher_deplacements": False,
 }
 # Ancien paramètre → (nœud du modèle, réglage)
@@ -59,12 +58,14 @@ COMMUNS = {
     "redimensionner_facteur_echelle": ("gcode", "taille_valeur"),
     "redimensionner_taille_nettoyage": ("gcode", "nettoyage"),
     "redimensionner_taille_approximation": ("gcode", "approximation"),
-    "gcode_hauteur_deplacement": ("gcode", "hauteur_deplacement"),
-    "gcode_hauteur_ecriture": ("gcode", "hauteur_ecriture"), "gcode_inverser_y": ("gcode", "inverser_y"),
     "previsualiser_dpi": ("rendu", "dpi"), "previsualiser_marge_mm": ("rendu", "marge_mm"),
     "previsualiser_epaisseur_trait_mm": ("rendu", "epaisseur_trait_mm"),
     "previsualiser_afficher_deplacements": ("rendu", "afficher_deplacements"),
 }
+
+# Sans équivalent depuis le G-code « prêt » du traceur n°5 : la page du
+# traceur choisit les hauteurs du stylo, et le Y est toujours retourné
+OBSOLETES = {"gcode_hauteur_deplacement", "gcode_hauteur_ecriture", "gcode_inverser_y"}
 
 
 def reglages_du_travail(etat):
@@ -84,7 +85,7 @@ def reglages_du_travail(etat):
         valeur = parametres.get(ancien, defauts.get(ancien))
         if valeur is not None:
             reglages.setdefault(noeud, {})[cle] = valeur
-    inconnus = sorted(set(parametres) - set(correspondance))
+    inconnus = sorted(set(parametres) - set(correspondance) - OBSOLETES)
     if inconnus:
         avertissements.append(f"paramètres ignorés : {', '.join(inconnus)}")
     return mode, reglages, avertissements

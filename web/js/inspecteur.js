@@ -2,8 +2,8 @@
 // nœud ; texte d'une note ; titre d'un cadre ; flèche ; ou, sans sélection,
 // la toile elle-même (nom, calcul, journal, anciens résultats).
 
-import { el, pastille, texteTaille } from "./outils.js";
-import { urlFichier, urlMiniature, urlVignette } from "./api.js";
+import { el, pastille, texteTaille, notifier } from "./outils.js";
+import { api, urlFichier, urlMiniature, urlVignette } from "./api.js";
 import { typeNoeud, valeurReglage, libelleTypeDonnees, sortiesDuNoeud } from "./catalogue.js";
 import { controleReglage } from "./formulaires.js";
 import { choisirImage, ouvrirVisionneuse, pipette } from "./fenetres.js";
@@ -13,6 +13,41 @@ const LIBELLES_ETAT = { a_jour: "à jour", perime: "périmé", jamais: "jamais c
 const COULEURS_NOTES = ["#fff3b0", "#ffd6e0", "#cfe8ff", "#d4f5d0", "#e9e4dc"];
 
 const separer = (cle) => [cle.slice(0, cle.indexOf(":")), cle.slice(cle.indexOf(":") + 1)];
+
+// Traceur n°5 configuré sur le serveur ? (lu une fois)
+let traceurConfigure = null;
+const lireTraceur = () => (traceurConfigure ??= api("/api/traceur").catch(() => ({ configure: false })));
+
+// « 4 min 10 s · 5,0 m écrits » d'après le bilan d'un G-code du traceur
+function resumeBilan(bilan) {
+  if (!bilan) return "";
+  const s = Math.round(bilan.duree_s || 0);
+  const duree = s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`
+    : s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`;
+  return `${duree} · ${((bilan.ecrit_mm || 0) / 1000).toFixed(1).replace(".", ",")} m écrits`;
+}
+
+function boutonTraceur(ed, id, calques) {
+  const bouton = el("button", { hidden: true }, "Envoyer au traceur");
+  lireTraceur().then((t) => {
+    bouton.hidden = !t.configure;
+    if (t.hote) bouton.title = `page du traceur sur ${t.hote}`;
+  });
+  bouton.addEventListener("click", async () => {
+    bouton.disabled = true;
+    try {
+      const { envois } = await api(`/api/toiles/${ed.id}/traceur`, { methode: "POST", corps: { noeud: id } });
+      notifier(`${envois.length} G-code envoyé${envois.length > 1 ? "s" : ""} au traceur : `
+        + "dans sa page, groupe « G-code prêts pour le traceur »");
+    } catch (e) {
+      const ratés = (e.donnees?.envois || []).filter((x) => !x.ok).map((x) => `${x.nom} : ${x.erreur}`);
+      notifier(ratés.length ? `Envoi au traceur : ${ratés.join(" ; ")}` : e.message, true);
+    } finally {
+      bouton.disabled = false;
+    }
+  });
+  return calques.length ? bouton : null;
+}
 
 export function contenuInspecteur(ed) {
   const cles = [...ed.plan.selection];
@@ -236,12 +271,23 @@ export function resultatsNoeud(ed, id) {
       continue;
     }
     if (sortie.type === "gcode") {
+      // téléchargés tels qu'ils partent au traceur : <dessin>_<couleur>_<vitesse>.gcode, source dans l'en-tête
+      const exporte = (c) => `/api/toiles/${ed.id}/gcode?noeud=${encodeURIComponent(id)}&calque=${encodeURIComponent(c.nom)}`;
       section.append(el("ul", { class: "telechargements" }, calques.map((c) => el("li", {},
         pastille(c.meta?.encre?.hex),
-        el("a", { href: `${urlFichier(ed.id, id, r.empreinte, c.fichier)}?telecharger` }, c.fichier)))));
+        el("a", { href: exporte(c) }, c.meta?.encre?.nom || c.nom),
+        c.meta?.traceur?.bilan ? el("span", { class: "discret" }, ` · ${resumeBilan(c.meta.traceur.bilan)}`) : null))));
       if (calques.length) {
-        section.append(el("a", { class: "bouton-lien", href: `/api/toiles/${ed.id}/gcode.zip?noeud=${encodeURIComponent(id)}` },
-          "Télécharger tout le G-code (zip)"));
+        section.append(el("div", { class: "actions" },
+          el("a", { class: "bouton-lien", href: `/api/toiles/${ed.id}/gcode.zip?noeud=${encodeURIComponent(id)}` },
+            "Télécharger tout le G-code (zip)"),
+          boutonTraceur(ed, id, calques)));
+      }
+      if (r.infos?.feuille) {
+        const f = r.infos.feuille;
+        section.append(el("p", { class: "discret" },
+          `Feuille ${f.format} ${f.orientation} (${f.largeur_mm} × ${f.hauteur_mm} mm), calée au coin avant gauche du traceur ; `
+          + `dessin à ${f.marge_mm} mm de son coin bas gauche.`));
       }
       continue;
     }

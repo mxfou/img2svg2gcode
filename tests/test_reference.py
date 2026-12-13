@@ -19,12 +19,16 @@ def test_toile_identique_a_la_reference(nom, tmp_path):
         f"manquants : {manquants[:10]}\nen trop : {en_trop[:10]}\ndifférents : {differents[:10]}")
 
 
-def test_y_inverse_ne_change_que_le_gcode():
-    """Le cas « Y inversé » ne diffère du cas par défaut que par ses fichiers
-    G-code : les nœuds précédents, déformation comprise, sont identiques, et
-    le rendu redresse le Y inversé."""
+def test_place_sur_la_feuille_ne_change_que_le_gcode():
+    """Le cas « A4 paysage, marge, autre vitesse » ne diffère du cas par
+    défaut que par son G-code et son rendu : les nœuds précédents, déformation
+    comprise, sont identiques. (Sans marge, les points d'AutoTrace qui
+    dépassent un peu du cadre sont ramenés sur le bord de la zone : le rendu
+    change aussi d'un rien.)"""
     empreintes = cas.lire_empreintes()
-    defaut, inverse = empreintes["cmjn_defaut"], empreintes["cmjn_y_inverse"]
-    assert set(defaut) == set(inverse)
-    differents = {f for f in defaut if defaut[f] != inverse[f]}
-    assert differents and all(f.startswith("gcode/") and f.endswith(".gcode") for f in differents)
+    defaut, place = empreintes["cmjn_defaut"], empreintes["cmjn_a4_paysage_marge"]
+    assert set(defaut) == set(place)
+    differents = {f for f in defaut if defaut[f] != place[f]}
+    assert {f for f in differents if f.endswith(".gcode")} == {f for f in defaut if f.startswith("gcode/")
+                                                               and f.endswith(".gcode")}
+    assert all(f.startswith(("gcode/", "rendu/")) for f in differents)

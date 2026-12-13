@@ -64,6 +64,15 @@ class Resultats:
         temporaire = Path(temporaire)
         (temporaire / FICHIER_SORTIE).write_text(
             json.dumps(sortie, ensure_ascii=False, indent=1), encoding="utf-8")
+        return self.installer(noeud, temporaire, empreinte)
+
+    def installer(self, noeud, temporaire, empreinte):
+        """Met à sa place un résultat complet (sortie.json compris) préparé
+        dans le dossier temporaire du nœud : calculé ici, ou rapatrié d'une
+        autre machine."""
+        temporaire = Path(temporaire)
+        if not (temporaire / FICHIER_SORTIE).is_file():
+            raise RuntimeError(f"résultat du nœud {noeud} incomplet")
         cible = self.dossier(noeud, empreinte)
         ancien = None
         if cible.exists():  # même empreinte recalculée (calcul forcé)

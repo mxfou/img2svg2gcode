@@ -210,11 +210,13 @@ def _toile_lente(client):
     return ident
 
 
-def _processus_en_cours(calculs, ident):
-    """Le processus du nœud en cours de la toile, dès qu'il est lancé."""
-    for _ in range(50):
-        if calculs.processus.get(ident):
-            return next(iter(calculs.processus[ident].values()))
+def _processus_en_cours(calculs, ident, noeud=None):
+    """Le processus du nœud `noeud` (par défaut : le premier en cours) de la
+    toile, dès qu'il est lancé."""
+    for _ in range(100):
+        en_cours = calculs.processus.get(ident) or {}
+        if noeud in en_cours or (noeud is None and en_cours):
+            return en_cours[noeud] if noeud else next(iter(en_cours.values()))
         time.sleep(0.1)
     raise AssertionError("aucun nœud lancé")
 
@@ -261,13 +263,13 @@ def test_lanceur_garde_le_moteur_charge(client):
 
 
 def test_lanceur_arrete_en_plein_calcul(client):
-    """Lanceur tué (mémoire, plantage) : son nœud en cours est arrêté, le
-    calcul est interrompu, et le calcul suivant relance un lanceur."""
-    ident = _toile_lente(client)
+    """Lanceur tué (mémoire, plantage) : son nœud en cours est arrêté, puis
+    relancé par un nouveau lanceur, et le calcul finit."""
+    ident = _toile_branches(client, {"lent": 'x "sleep 4"'})
+    client.post(f"/api/toiles/{ident}/executer", json={})
     calculs = client.app.state.calculs
-    noeud, premier = _processus_en_cours(calculs, ident).pid, calculs.lanceur.pid
+    noeud, premier = _processus_en_cours(calculs, ident, "lent").pid, calculs.lanceur.pid
     os.kill(premier, signal.SIGKILL)
-    assert _attendre(client, ident)["etat"] == "interrompu"
     for _ in range(50):  # plus rien dans le groupe du nœud (sleep compris)
         try:
             os.killpg(noeud, 0)
@@ -276,10 +278,11 @@ def test_lanceur_arrete_en_plein_calcul(client):
         time.sleep(0.1)
     else:
         raise AssertionError("nœud encore en vie")
-    simple = _toile_simple(client)
-    client.post(f"/api/toiles/{simple}/executer", json={})
-    assert _attendre(client, simple)["etat"] == "termine"
+    execution = _attendre(client, ident)
+    assert execution["etat"] == "termine" and "lent" in execution["faits"]
     assert calculs.lanceur.pid not in (None, premier)
+    journal = client.get(f"/api/toiles/{ident}/journal.txt").text
+    assert "perdue : le nœud repart" in journal and journal.count("(lent)") == 2
 
 
 def test_sans_lanceur(tmp_path, monkeypatch):
@@ -358,6 +361,70 @@ def test_annulation_de_deux_branches(client):
     execution = _attendre(client, ident)
     assert execution["etat"] == "annule" and time.monotonic() - debut < 10
     assert not client.app.state.calculs.processus.get(ident)
+
+
+def _machines(tmp_path, monkeypatch, serveur=False):
+    """Machines de calcul : une machine « simulee » (poste dans tmp_path, sur
+    cette machine, sans ssh ni copie du code) et, si `serveur`, le serveur
+    lui-même, plus lent."""
+    lignes = ['[[machine]]', 'nom = "simulee"', f'poste = "{tmp_path / "poste"}"', f'code = "{web.RACINE}"',
+              'coeurs = 2', 'reserve = 0', 'charge = false', 'vitesse = 2', '']
+    if serveur:
+        lignes += ['[[machine]]', 'nom = "serveur"', 'locale = true', 'coeurs = 1', 'reserve = 0', 'charge = false', '']
+    (tmp_path / "machines.toml").write_text("\n".join(lignes))
+    monkeypatch.setenv("IMG2SVG2GCODE_MACHINES", str(tmp_path / "machines.toml"))
+
+
+def test_calcul_sur_une_autre_machine(tmp_path, monkeypatch):
+    """Le serveur ne calcule pas : les nœuds partent sur l'autre machine avec
+    leurs entrées (image de la bibliothèque, résultats des parents), leur
+    journal passe par sa connexion, et leurs résultats reviennent."""
+    _machines(tmp_path, monkeypatch)
+    with TestClient(web.creer_app(tmp_path / "d", local=True), headers=ENTETES) as c:
+        ident = _toile_branches(c, {"a": "negate", "b": "e coeurs=$IMG2SVG2GCODE_COEURS"})
+        c.post(f"/api/toiles/{ident}/executer", json={})
+        execution = _attendre(c, ident)
+        journal = c.get(f"/api/toiles/{ident}/journal.txt").text
+        assert execution["etat"] == "termine", journal
+        donnees = c.get(f"/api/toiles/{ident}").json()
+        assert {e["etat"] for e in donnees["etats"].values()} == {"a_jour"}
+        assert "(image) · 1 cœur sur simulee" in journal and "(b) · 1 cœur sur simulee" in journal
+        assert "[a]    terminé en" in journal and "coeurs=1" in journal
+        resultat = donnees["etats"]["a"]["resultat"]
+        fichier = resultat["sorties"]["images"][0]["fichier"]
+        assert c.get(f"/api/toiles/{ident}/resultats/a/{resultat['empreinte']}/{fichier}").status_code == 200
+    assert (tmp_path / "poste" / "donnees" / "toiles" / ident / "resultats" / "a").is_dir()
+
+
+def test_machine_perdue_en_plein_calcul(tmp_path, monkeypatch):
+    """La machine disparaît pendant un nœud : il repart sur une autre."""
+    _machines(tmp_path, monkeypatch, serveur=True)
+    with TestClient(web.creer_app(tmp_path / "d", local=True), headers=ENTETES) as c:
+        ident = _toile_branches(c, {"lent": 'x "sleep 3"'})
+        calculs = c.app.state.calculs
+        for _ in range(100):  # poste de la machine prêt (moteur chargé)
+            if calculs.machines.par_nom("simulee").pret:
+                break
+            time.sleep(0.1)
+        c.post(f"/api/toiles/{ident}/executer", json={})
+        _processus_en_cours(calculs, ident, "lent")
+        os.kill(calculs.machines.par_nom("simulee").lanceur.pid, signal.SIGKILL)
+        execution = _attendre(c, ident)
+        journal = c.get(f"/api/toiles/{ident}/journal.txt").text
+        assert execution["etat"] == "termine", journal
+        assert "(lent) · 2 cœurs sur simulee" in journal and "machine simulee perdue" in journal
+        assert "(lent) · 1 cœur sur serveur" in journal
+
+
+def test_annulation_sur_une_autre_machine(tmp_path, monkeypatch):
+    _machines(tmp_path, monkeypatch)
+    with TestClient(web.creer_app(tmp_path / "d", local=True), headers=ENTETES) as c:
+        ident = _toile_branches(c, {"lent": 'x "sleep 30"'})
+        c.post(f"/api/toiles/{ident}/executer", json={})
+        _processus_en_cours(c.app.state.calculs, ident, "lent")
+        debut = time.monotonic()
+        assert c.post(f"/api/toiles/{ident}/annuler").status_code == 200
+        assert _attendre(c, ident)["etat"] == "annule" and time.monotonic() - debut < 10
 
 
 def test_calcul_en_cours_au_demarrage_marque_interrompu(tmp_path):

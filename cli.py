@@ -9,6 +9,7 @@ commandes de maintenance.
     uv run cli.py executer <toile>                 # tous les nœuds
     uv run cli.py executer <toile> --noeud gcode   # un nœud et ce dont il dépend
     uv run cli.py convertir --travaux travaux/ --a-blanc
+    uv run cli.py fusionner --a-blanc              # une toile par image
 
 Les toiles et la bibliothèque d'images sont dans le dossier des données
 (`--donnees`, par défaut `~/.local/share/img2svg2gcode`), partagé avec
@@ -59,6 +60,15 @@ def commande_creer(args):
     except ValueError as e:
         sys.exit(f"⚠️  {e}")
     print(ident)
+
+
+def commande_fusionner(args):
+    """Une toile par image : les toiles d'une même image deviennent une seule
+    toile (une branche chacune), résultats gardés (voir moteur/fusion.py)."""
+    from moteur import fusion
+    rapport = fusion.fusionner(_donnees(args), a_blanc=args.a_blanc)
+    if rapport["ecarts"]:
+        sys.exit(1)
 
 
 def commande_executer(args):
@@ -177,6 +187,11 @@ def ajouter_commandes_toile(sub):
     p.add_argument("--a-blanc", action="store_true", help="n'écrit rien, affiche seulement le rapport")
     p.add_argument("--refaire", action="store_true", help="reconvertit aussi les travaux déjà convertis")
     p.set_defaults(func=commande_convertir)
+
+    p = sub.add_parser("fusionner", help="une toile par image : fusionne les toiles d'une même image")
+    p.add_argument("--a-blanc", action="store_true", help="prépare et vérifie seulement, sans rien changer")
+    p.add_argument("--donnees", help="dossier des données (toiles et bibliothèque)")
+    p.set_defaults(func=commande_fusionner)
 
     p = sub.add_parser("catalogue-gmic", help="régénère le catalogue des filtres G'MIC")
     p.add_argument("--stdlib", help="fichier de la bibliothèque standard à décrire "

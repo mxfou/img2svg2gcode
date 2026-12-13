@@ -174,3 +174,78 @@ def test_noms_des_gcode_par_branche(donnees):
     deux = mt.instancier_modele("cmjn", image, "x")
     deux["noeuds"]["gcode_b"] = {**deux["noeuds"]["gcode"], "position": [1560, 0]}
     assert mt.branche_du_gcode(deux, "gcode_b") == "CMJN_gcode_b"
+
+
+def test_fusion_des_toiles(tmp_path, monkeypatch):
+    """Les toiles d'une même image deviennent une seule toile : une branche
+    chacune, résultats (payés compris) gardés, rien de recalculé."""
+    from moteur import execution, fusion
+    from moteur.venice import Venice
+    from tests.test_venice import FauxVenice, _confirmer
+
+    faux = FauxVenice()
+    donnees = Donnees(tmp_path / "donnees")
+    donnees.env.venice = Venice(donnees.racine, lambda: faux, plafond_jour=2.0, reserve_diem=0.5)
+    a, b = _image(donnees, 1, "a.png"), _image(donnees, 2, "b.png")
+
+    def ancienne(nom, cree, noeuds):
+        t = mt.valider({"format": 1, "nom": nom, "noeuds": noeuds})[0]
+        t["cree"] = cree
+        return t, donnees.creer(t)
+
+    flou = {"type": "gmic_libre", "position": [600, 0], "reglages": {"commande": "blur 1"},
+            "entrees": {"images": [{"noeud": "detourer", "port": "images"}]}}
+    t1, i1 = ancienne("a.png", "2026-12-01T10:00:00", {
+        "image": {"type": "image", "position": [0, 0], "reglages": {"image": a}},
+        "detourer": {"type": "venice_detourer", "position": [300, 0],
+                     "entrees": {"images": [{"noeud": "image", "port": "image"}]}},
+        "flou": flou})
+    t2, i2 = ancienne("essai 2", "2026-12-02T09:00:00", {
+        "image": {"type": "image", "position": [0, 0], "reglages": {"image": a}},
+        "reduite": {"type": "image", "position": [0, 200], "reglages": {"image": a, "cote_max": 30}},
+        "flou": {**flou, "entrees": {"images": [{"noeud": "reduite", "port": "image"}]}}})
+    t3, i3 = ancienne("valentine", "2026-12-03T09:00:00", {
+        "image": {"type": "image", "position": [0, 0], "reglages": {"image": b}}})
+    _, vide = ancienne("", "2026-12-04T09:00:00", {})
+    d1 = donnees.dossier_toile(i1)
+    execution.executer(t1, d1, donnees.env, confirmations=_confirmer(t1, d1, donnees.env, "detourer"),
+                       journal=lambda _: None)
+    execution.executer(t2, donnees.dossier_toile(i2), donnees.env, journal=lambda _: None)
+    (donnees.dossier_toile(i2) / "ancien").mkdir()
+    (donnees.dossier_toile(i2) / "ancien" / "black.gcode").write_text("G0")
+    appels = len(faux.appels)
+    avant = sorted(donnees.lister())
+
+    # à blanc : rapport, rien de changé
+    rapport = fusion.fusionner(donnees, a_blanc=True, journal=lambda _: None)
+    assert rapport["ecarts"] == [] and not rapport["fait"] and rapport["sans_image"] == [vide]
+    assert {g["image"]: len(g["toiles"]) for g in rapport["groupes"]} == {a: 2, b: 1}
+    assert sorted(donnees.lister()) == avant and not (donnees.racine / ".fusion").exists()
+
+    # un nœud qui changerait d'état : rien n'est changé
+    with monkeypatch.context() as m:
+        m.setattr(fusion, "_etats", lambda t, dossier, env: {i: str(dossier) for i in t["noeuds"]})
+        rapport = fusion.fusionner(donnees, journal=lambda _: None)
+    assert rapport["ecarts"] and not rapport["fait"] and sorted(donnees.lister()) == avant
+
+    rapport = fusion.fusionner(donnees, journal=lambda _: None)
+    assert rapport["fait"] and sorted(donnees.lister()) == sorted([a, b])
+    assert sorted(p.name for p in (donnees.racine / "toiles-avant-fusion").iterdir()) == sorted([i1, i2, i3, vide])
+    ta = donnees.lire(a)
+    assert sorted(ta["noeuds"]) == ["detourer", "flou", "flou_2", "image", "reduite"]
+    assert ta["noeuds"]["flou_2"]["entrees"]["images"] == [{"noeud": "reduite", "port": "image"}]
+    assert sorted(c["titre"] for c in ta["cadres"].values()) == ["branche du 01/12 10:00", "essai 2"]
+    assert ta["nom"] == "a.png" and ta["cree"] == "2026-12-01T10:00:00"
+    # tout est à jour, le résultat payé compris, sans nouvel appel
+    etats = execution.etats(ta, donnees.dossier_toile(a), donnees.env)
+    assert {i: e["etat"] for i, e in etats.items()} == dict.fromkeys(ta["noeuds"], "a_jour")
+    assert execution.planifier(ta, donnees.dossier_toile(a), donnees.env)["noeuds"] == []
+    assert len(faux.appels) == appels
+    assert (donnees.dossier_toile(a) / "ancien" / "black.gcode").read_text() == "G0"
+    # toile seule avec un nom à elle : l'image le prend
+    assert donnees.lire(b)["nom"] == "valentine" and donnees.bibliotheque.fiche(b)["nom"] == "valentine"
+    donnees.enregistrer(a, ta)  # c'est bien la toile de son image
+
+    # une seconde fois : plus rien à faire
+    rapport = fusion.fusionner(donnees, journal=lambda _: None)
+    assert rapport["groupes"] == [] and rapport["fait"]

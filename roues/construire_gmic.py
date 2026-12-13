@@ -15,12 +15,22 @@ bibliothèque standard de G'MIC (`gmic_stdlib_community.h`), et le site de
 G'MIC ne garde pas les anciennes versions : on la reprend, octets
 identiques, dans le module officiel de la même version.
 
-Il faut uv, g++, cmake, ninja, pkg-config et les bibliothèques de
-développement (Debian : libpng-dev zlib1g-dev libjpeg-dev libtiff-dev
-libfftw3-dev libx11-dev). Le module obtenu utilise ces bibliothèques du
-système (et libgomp) : il ne sert que sur une machine qui les a.
+Deux façons de le fabriquer :
 
-    python3 roues/construire_gmic.py
+- sur la machine (ARM, Raspberry Pi) : il faut uv, g++, cmake, ninja,
+  pkg-config et les bibliothèques de développement (Debian : libpng-dev
+  zlib1g-dev libjpeg-dev libtiff-dev libfftw3-dev libx11-dev). Le module
+  utilise ces bibliothèques du système (et libgomp) : il ne sert que sur une
+  machine qui les a.
+
+      python3 roues/construire_gmic.py
+
+- dans le conteneur « manylinux » des modules officiels (x86_64, avec
+  podman), selon leur recette (tools/before_all.sh, cibuildwheel) : les
+  bibliothèques, libgomp comprise, sont intégrées au module, qui marche sur
+  toute distribution Linux x86_64 récente (glibc 2.34 ou plus).
+
+      python3 roues/construire_gmic.py --manylinux
 """
 
 import hashlib
@@ -46,6 +56,16 @@ OFFICIEL = (f"{PYPI}/b4/f4/fe52d522a6fa4bee7c5c86d4fb47cc50ab908efd4b1f29d8990c4
             f"gmic-{VERSION}-cp312-abi3-manylinux_2_34_aarch64.whl",
             "1bc44e814ff6b9b643872d3dee2e6cb432557b32f1a99ca711b5973448d9fbf1")
 DOSSIER = Path(__file__).resolve().parent
+IMAGE_MANYLINUX = "quay.io/pypa/manylinux_2_34_x86_64"
+# recette des modules officiels (tools/before_all.sh et [tool.cibuildwheel]
+# de gmic-py), plus OpenMP
+RECETTE_MANYLINUX = """set -e
+dnf install -y -q libX11-devel libXext-devel libtiff-devel libpng-devel libjpeg-devel fftw-devel zlib-devel
+cd /source
+CIBUILDWHEEL=1 /opt/python/cp312-cp312/bin/python -m pip wheel . --no-deps -w /sortie/brut \
+    --config-settings=cmake.define.ENABLE_OPENMP=ON
+auditwheel repair -w /sortie/roues /sortie/brut/*.whl
+"""
 
 
 def telecharger(adresse, empreinte, destination):
@@ -90,6 +110,7 @@ def entete(bibliotheque):
 
 
 def main():
+    manylinux = "--manylinux" in sys.argv[1:]
     uv = shutil.which("uv") or str(Path.home() / ".local" / "bin" / "uv")
     with tempfile.TemporaryDirectory() as temporaire:
         temporaire = Path(temporaire)
@@ -110,15 +131,22 @@ def main():
         (dossier_source / "lib" / "gmic" / "src" / "gmic_stdlib_community.h").write_text(entete(bibliotheque))
 
         print("compilation (plusieurs minutes)…", flush=True)
-        subprocess.run([uv, "build", "--wheel", "--python", "3.12", "--out-dir", str(temporaire / "roues"),
-                        "-C", "cmake.define.ENABLE_OPENMP=ON", str(dossier_source)], check=True, cwd=temporaire)
+        if manylinux:
+            subprocess.run(["podman", "run", "--rm", "-v", f"{dossier_source}:/source:Z",
+                            "-v", f"{temporaire}:/sortie:Z", IMAGE_MANYLINUX, "bash", "-c", RECETTE_MANYLINUX],
+                           check=True)
+        else:
+            subprocess.run([uv, "build", "--wheel", "--python", "3.12", "--out-dir", str(temporaire / "roues"),
+                            "-C", "cmake.define.ENABLE_OPENMP=ON", str(dossier_source)], check=True, cwd=temporaire)
         (roue,) = (temporaire / "roues").glob("gmic-*.whl")
         module = module_de_la_roue(roue)
         if bibliotheque_standard(module) != bibliotheque:
             sys.exit("la bibliothèque standard du module compilé diffère de l'officielle")
-        if b"libgomp.so" not in module:
-            sys.exit("le module compilé n'utilise pas OpenMP")
-        for ancienne in DOSSIER.glob(f"gmic-*-linux_{platform.machine()}.whl"):
+        with zipfile.ZipFile(roue) as z:
+            if b"libgomp" not in module and not any("libgomp" in n for n in z.namelist()):
+                sys.exit("le module compilé n'utilise pas OpenMP")
+        architecture = "x86_64" if manylinux else platform.machine()
+        for ancienne in DOSSIER.glob(f"gmic-*_{architecture}.whl"):
             ancienne.unlink()
         destination = DOSSIER / roue.name
         shutil.copy2(roue, destination)

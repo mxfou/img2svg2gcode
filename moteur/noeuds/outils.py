@@ -29,6 +29,17 @@ def fils_openmp(processus):
     return max(1, ip.coeurs_alloues() // max(1, processus))
 
 
+def _libgomp():
+    """Bibliothèque OpenMP chargée dans ce processus (celle du système, ou
+    celle intégrée au module gmic sous un autre nom), ou None."""
+    with contextlib.suppress(OSError), open("/proc/self/maps", encoding="utf-8") as cartes:
+        for ligne in cartes:
+            champs = ligne.split()
+            if len(champs) >= 6 and os.path.basename(champs[-1]).startswith("libgomp"):
+                return champs[-1]
+    return None
+
+
 def limiter_openmp(fils):
     """Initialiseur des processus de calcul : `fils` fils OpenMP pour G'MIC.
     G'MIC prend sinon tous les cœurs à sa création, sauf si OMP_NUM_THREADS
@@ -36,8 +47,10 @@ def limiter_openmp(fils):
     if fils is None:
         return
     os.environ["OMP_NUM_THREADS"] = str(fils)
-    with contextlib.suppress(OSError, AttributeError):
-        ctypes.CDLL("libgomp.so.1").omp_set_num_threads(fils)
+    chemin = _libgomp()
+    if chemin:
+        with contextlib.suppress(OSError, AttributeError):
+            ctypes.CDLL(chemin).omp_set_num_threads(fils)
 
 
 def _travailleur_gmic(fils):

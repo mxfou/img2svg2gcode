@@ -273,6 +273,7 @@ class NoeudLance:
         self.pid = None
         self.returncode = None
         self.perdu = False
+        self.processus = None  # processus du lanceur qui l'a lancé
         self._lance = asyncio.get_running_loop().create_future()
         # erreur de lancement lue même si plus personne n'attend
         self._lance.add_done_callback(lambda f: f.cancelled() or f.exception())
@@ -390,18 +391,25 @@ class Lanceur:
                     noeud._terminer(message["code"])
         finally:
             # lanceur arrêté (mémoire, machine éteinte, connexion coupée…) :
-            # ses nœuds sont perdus ; ici, on les arrête aussi (ailleurs, le
-            # lanceur l'a fait en perdant sa connexion)
-            for noeud in self._noeuds.values():
+            # ses nœuds (pas ceux d'un lanceur qui l'a déjà remplacé) sont
+            # perdus ; ici, on les arrête aussi (ailleurs, le lanceur l'a fait
+            # en perdant sa connexion)
+            for numero, noeud in list(self._noeuds.items()):
+                if noeud.processus is not processus:
+                    continue
                 if self.locale and noeud.pid is not None:
                     with contextlib.suppress(ProcessLookupError, PermissionError):
                         os.killpg(noeud.pid, signal.SIGKILL)
                 noeud.perdu = True
                 noeud._terminer(-signal.SIGTERM)
-            self._noeuds.clear()
+                del self._noeuds[numero]
             for attente in self._etats.values():
                 if not attente.done():
                     attente.set_exception(LanceurIndisponible("lanceur arrêté"))
+            # tenu pour arrêté dès maintenant, sans attendre qu'asyncio ait vu
+            # la fin du processus : le prochain nœud en démarre un autre
+            if self._processus is processus:
+                self._processus = None
             with contextlib.suppress(ProcessLookupError):
                 processus.kill()
 
@@ -411,21 +419,34 @@ class Lanceur:
         donnée ligne par ligne à `lignes(liste)` ; `env` est ajouté à son
         environnement. Retourne un `NoeudLance` dès qu'il tourne.
         `LanceurIndisponible` si ce n'est pas possible."""
-        await self.demarrer()
         numero = next(self._numeros)
         noeud = NoeudLance(self, numero, lignes)
-        self._noeuds[numero] = noeud
-        try:
-            await self._envoyer({"id": numero, "argv": [str(a) for a in argv],
-                                 "journal": None if journal is None else str(journal), "env": env or {}})
-        except LanceurIndisponible:
-            self._noeuds.pop(numero, None)
-            raise
+        demande = {"id": numero, "argv": [str(a) for a in argv],
+                   "journal": None if journal is None else str(journal), "env": env or {}}
+        for essai in (1, 2):  # un lanceur qui vient de s'arrêter est remplacé une fois
+            await self.demarrer()
+            noeud.processus = self._processus
+            self._noeuds[numero] = noeud
+            try:
+                await self._envoyer(demande)
+                break
+            except LanceurIndisponible:
+                self._noeuds.pop(numero, None)
+                if essai == 2:
+                    raise
+                await self._oublier()
         try:
             await asyncio.wait_for(asyncio.shield(noeud._lance), DELAI_LANCEMENT)
         except asyncio.TimeoutError as e:
             raise LanceurIndisponible("le nœud n'a pas démarré") from e
         return noeud
+
+    async def _oublier(self):
+        """Le lanceur ne répond plus : arrêté, pour qu'un autre démarre."""
+        processus, self._processus = self._processus, None
+        if processus is not None and processus.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                processus.kill()
 
     async def etat(self):
         """{"coeurs", "charge"} de la machine du lanceur (démarré au besoin).

@@ -29,7 +29,11 @@ pythonpath = ["."]
 testpaths = ["tests"]
 
 [tool.uv.sources]
-# Sur ARM (Raspberry Pi) : gmic-py compilé avec OpenMP par roues/construire_gmic.py
-# (même version, mêmes fichiers produits, filtres sur tous les cœurs) ;
-# ailleurs, le module officiel de PyPI
-gmic = { path = "roues/gmic-3.6.3.post1-cp312-abi3-linux_aarch64.whl", marker = "platform_machine == 'aarch64'" }
+# gmic-py compilé avec OpenMP par roues/construire_gmic.py (même version,
+# mêmes fichiers produits, filtres sur tous les cœurs) : sur ARM (Raspberry
+# Pi) avec les bibliothèques du système, sur x86_64 dans le conteneur
+# manylinux des modules officiels ; ailleurs, le module officiel de PyPI
+gmic = [
+    { path = "roues/gmic-3.6.3.post1-cp312-abi3-linux_aarch64.whl", marker = "platform_machine == 'aarch64'" },
+    { path = "roues/gmic-3.6.3.post1-cp312-abi3-manylinux_2_34_x86_64.whl", marker = "platform_machine == 'x86_64'" },
+]

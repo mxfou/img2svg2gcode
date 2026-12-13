@@ -139,7 +139,7 @@ uv sync
 | `starlette`, `uvicorn` | serveur web |
 | `requests` | API Venice |
 
-Sur Raspberry Pi (aarch64), `pyautotrace` n'a pas de wheel précompilée : `uv sync` le compile (quelques dizaines de secondes). Sur ARM, `gmic` vient de `roues/` : le module gmic-py officiel compilé avec OpenMP (voir [G'MIC](#gmic)). Il utilise des bibliothèques du système :
+Sur Raspberry Pi (aarch64), `pyautotrace` n'a pas de wheel précompilée : `uv sync` le compile (quelques dizaines de secondes). `gmic` vient de `roues/` : le module gmic-py officiel compilé avec OpenMP (voir [G'MIC](#gmic)). Sur x86_64, il contient ses bibliothèques ; sur ARM, il utilise celles du système :
 
 ```bash
 sudo apt install libgomp1 libpng16-16 libjpeg62-turbo libtiff6 libfftw3-double3 libx11-6
@@ -223,13 +223,13 @@ Complexité finale : **O(n log n)**.
 
 Sur Raspberry Pi 5 (4 cœurs, réglages par défaut), un modèle CMJN complet prend de 33 à 62 s sur les images de `exemples/` (environ 1 Mpx), dont la moitié pour la gravure G'MIC. Les filtres travaillent pixel par pixel : une photo de téléphone de 12,5 Mpx (3072 × 4080) a pris 19 minutes, dont 15 pour la gravure. Le nœud Image réduit donc les grandes images (côté le plus long à 2000 px par défaut ; 0 : taille d'origine). Cette réduction change aussi le rendu : l'espacement des hachures est fixé en pixels.
 
-Les filtres G'MIC et AutoTrace traitent les calques en parallèle (un processus par calque, jusqu'au nombre de cœurs), avec une seule instance G'MIC par processus. Sur ARM, chaque filtre G'MIC utilise en plus tous les cœurs (OpenMP) : « engrave » sur une seule image va 2 à 3 fois plus vite. Le SVG et le G-code sont écrits et relus directement (sans bibliothèque générique), avec le même formatage des nombres que `gscrib`.
+Les filtres G'MIC et AutoTrace traitent les calques en parallèle (un processus par calque, jusqu'au nombre de cœurs), avec une seule instance G'MIC par processus. Chaque filtre G'MIC utilise en plus plusieurs cœurs (OpenMP) : « engrave » sur une seule image va 2,25 fois plus vite sur les 4 cœurs d'un Raspberry Pi 5, 3,5 fois plus vite sur un Ryzen à 8 fils. Le SVG et le G-code sont écrits et relus directement (sans bibliothèque générique), avec le même formatage des nombres que `gscrib`.
 
 ### G'MIC
 
 G'MIC s'exécute avec la bibliothèque standard intégrée à gmic-py (3.6.3), filtres de la communauté compris : moteur et filtres ont toujours la même version. Le catalogue des filtres (`moteur/noeuds/catalogue_gmic.json`) est produit par la commande `parse_gui` de G'MIC, qui décrit chaque filtre comme le greffon de GIMP ; chaque filtre y est essayé une fois avec ses réglages par défaut, et ceux qui échouent sont écartés (filtres interactifs, filtres à deux calques, filtres qui téléchargent…). Après une mise à jour de gmic-py : `uv run cli.py catalogue-gmic`.
 
-Le module gmic-py officiel est compilé sans OpenMP : chaque filtre n'y utilise qu'un cœur. Sur ARM, le projet utilise à sa place `roues/gmic-…-linux_aarch64.whl`, la même version compilée avec OpenMP par `python3 roues/construire_gmic.py` (source officielle vérifiée, bibliothèque standard reprise à l'identique du module officiel ; il faut g++, cmake, ninja et `libpng-dev zlib1g-dev libjpeg-dev libtiff-dev libfftw3-dev libx11-dev`). Les fichiers produits sont identiques octet pour octet. G'MIC avec OpenMP bloque les processus créés par copie (fork) d'un processus où il a déjà tourné : il ne tourne donc que dans les processus de calcul, jamais dans celui d'un nœud ni dans celui des tests (une garde de `tests/conftest.py` y veille).
+Le module gmic-py officiel est compilé sans OpenMP : chaque filtre n'y utilise qu'un cœur. Le projet utilise à sa place la même version compilée avec OpenMP par `roues/construire_gmic.py` (source officielle vérifiée, bibliothèque standard reprise à l'identique du module officiel) : `roues/gmic-…-linux_aarch64.whl` compilé sur un Raspberry Pi (il faut g++, cmake, ninja et `libpng-dev zlib1g-dev libjpeg-dev libtiff-dev libfftw3-dev libx11-dev`), et `roues/gmic-…-manylinux_2_34_x86_64.whl` compilé avec `--manylinux` dans le conteneur des modules officiels (podman), selon leur recette. Les fichiers produits sont identiques octet pour octet. G'MIC avec OpenMP bloque les processus créés par copie (fork) d'un processus où il a déjà tourné : il ne tourne donc que dans les processus de calcul, jamais dans celui d'un nœud ni dans celui des tests (une garde de `tests/conftest.py` y veille).
 
 ---
 

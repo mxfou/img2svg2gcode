@@ -28,17 +28,17 @@ def placer(libres, vitesses, demandes):
     """Machine et cœurs de chaque nœud prêt : {nœud: (machine, cœurs)}.
     `libres` : {machine: cœurs libres} ; `vitesses` : {machine: vitesse} ;
     `demandes` : [(nœud, cœurs utiles, machine préférée ou None)], dans
-    l'ordre du plan. Un cœur chacun d'abord, sur la machine préférée (elle a
-    déjà ses entrées) si elle en a un de libre, sinon sur la plus rapide ;
-    puis le reste de sa machine aux nœuds qui savent l'occuper. Les nœuds
-    absents du résultat attendent."""
+    l'ordre du plan. Un cœur chacun d'abord, sur la machine la plus rapide
+    qui en a un de libre ; entre machines aussi rapides, celle qui a déjà ses
+    entrées (préférée) : copier quelques Mo sur le réseau local coûte moins
+    que de calculer plus lentement. Puis le reste de sa machine aux nœuds qui
+    savent l'occuper. Les nœuds absents du résultat attendent."""
     libres, places = dict(libres), {}
     for noeud, _, preferee in demandes:
         candidates = [m for m, n in libres.items() if n > 0]
         if not candidates:
             break
-        machine = preferee if preferee in candidates else max(
-            candidates, key=lambda m: (vitesses.get(m, 1.0), libres[m]))
+        machine = max(candidates, key=lambda m: (vitesses.get(m, 1.0), m == preferee, libres[m]))
         places[noeud] = [machine, 1]
         libres[machine] -= 1
     for noeud, demande, _ in demandes:

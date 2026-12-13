@@ -7,12 +7,12 @@ noms des machines du réseau), ou le fichier désigné par
 `IMG2SVG2GCODE_MACHINES` :
 
     [[machine]]
-    nom = "pi500"
+    nom = "serveur"
     locale = true                   # le serveur lui-même
 
     [[machine]]
-    nom = "grosordi"
-    ssh = "mathias-grosordi"        # hôte ssh (clé sans mot de passe)
+    nom = "pc"
+    ssh = "pc-du-salon"             # hôte ssh (clé sans mot de passe)
     poste = "~/img2svg2gcode-calcul"
     vitesse = 2                     # les nœuds vont d'abord aux machines rapides
 

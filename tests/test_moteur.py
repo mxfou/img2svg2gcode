@@ -877,13 +877,19 @@ def test_repartition_des_coeurs(monkeypatch):
     un nœud respecte les cœurs reçus (processus par calque, fils OpenMP)."""
     import img_process as ip
     from moteur.noeuds.outils import fils_openmp
-    from moteur.ordonnanceur import coeurs_utiles, repartir
+    from moteur.ordonnanceur import coeurs_utiles, placer, repartir
     assert repartir(4, [4]) == [4]
     assert repartir(4, [1, 1, 1]) == [1, 1, 1]
     assert repartir(4, [4, 1, 1]) == [2, 1, 1]
     assert repartir(4, [2, 4]) == [2, 2]
     assert repartir(2, [1, 1, 1]) == [1, 1, 0]
     assert repartir(0, [3]) == [0]
+    # plusieurs machines : la plus rapide d'abord ; à vitesse égale, celle qui a les entrées
+    places = placer({"pi": 3, "gros": 2}, {"gros": 2}, [("a", 1, "pi"), ("b", 4, None), ("c", 1, None)])
+    assert places == {"a": ("gros", 1), "b": ("gros", 1), "c": ("pi", 1)}
+    places = placer({"pi": 3, "pi2": 3}, {}, [("a", 4, "pi2"), ("b", 1, None)])
+    assert places == {"a": ("pi2", 3), "b": ("pi", 1)}
+    assert placer({"pi": 0}, {}, [("a", 1, None)]) == {}
     types = registre.types()
     assert coeurs_utiles(types["autotrace"], 3, 4) == 3 and coeurs_utiles(types["autotrace"], 9, 4) == 4
     assert coeurs_utiles(types["seuil"], 9, 4) == 1

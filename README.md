@@ -67,6 +67,28 @@ Les calculs passent par une file d'attente et s'exécutent un par un. Dans un ca
 
 Les calculs sont **déterministes** : mêmes réglages, mêmes fichiers octet pour octet. La déformation du mode CMJN part d'une graine dérivée du nom de chaque calque ; les filtres G'MIC aléatoires ont un réglage *graine*.
 
+### Plusieurs machines
+
+D'autres machines du réseau peuvent prêter leurs cœurs : le serveur leur envoie des nœuds par ssh. Leur liste va dans `~/.config/img2svg2gcode/machines.toml` (hors du dépôt ; voir `moteur/machines.py` pour tous les réglages) :
+
+```toml
+[[machine]]
+nom = "serveur"
+locale = true          # le serveur calcule aussi (sinon : seulement les autres)
+
+[[machine]]
+nom = "pc"
+ssh = "pc-du-salon"    # hôte ssh, clé sans mot de passe
+poste = "~/img2svg2gcode-calcul"
+vitesse = 2            # les nœuds vont d'abord aux machines rapides
+```
+
+- Le serveur installe lui-même le **poste de calcul** de chaque machine : copie de son code (même version), environnement Python par uv (il faut `uv` et `rsync` sur la machine), puis un lanceur qui garde la connexion ssh ouverte. Après un déploiement, les postes se mettent à jour d'eux-mêmes.
+- Toutes les 30 s, il relève les cœurs libres de chaque machine : ses cœurs, moins `reserve` (1 par défaut, laissé à qui l'utilise), moins ce qu'elle fait d'autre.
+- Pour chaque nœud envoyé, il copie ses entrées sur la machine (rsync), et rapatrie son résultat. Le journal et l'annulation passent par la connexion.
+- Une machine qui s'éteint en plein calcul : son nœud repart ailleurs. Sans machine libre, le calcul attend.
+- Les résultats d'une machine x86 et d'un Raspberry Pi ont la même empreinte ; les fichiers G'MIC sont identiques, ceux d'AutoTrace diffèrent dans les derniers chiffres des coordonnées (rendu identique à 0,01 % des pixels près).
+
 ### La toile, à la souris comme au doigt
 
 - glisser le fond : déplacer la vue ; molette ou pincement : zoomer ;

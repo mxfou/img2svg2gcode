@@ -20,8 +20,10 @@ Sans ce fichier, le serveur calcule seul, avec tous ses cœurs
 (`IMG2SVG2GCODE_COEURS` en limite le nombre). Réglages d'une machine :
 `coeurs` (cœurs donnés aux calculs ; par défaut tous moins `reserve`),
 `reserve` (cœurs laissés libres pour qui utilise la machine, 1 par défaut),
-`vitesse` (1 par défaut). Les cœurs déjà occupés par autre chose (charge de
-la machine) ne sont pas pris, sauf avec `charge = false`.
+`vitesse` (1 par défaut), `options_ssh` (options ajoutées à ssh, par
+exemple une clé dédiée : ["-i", "~/.ssh/cle", "-o", "IdentitiesOnly=yes"]).
+Les cœurs déjà occupés par autre chose (charge de la machine) ne sont pas
+pris, sauf avec `charge = false`.
 
 Le poste de calcul d'une machine distante contient `code/` (copie du code du
 serveur, même version, avec son environnement Python installé par uv) et
@@ -59,13 +61,30 @@ class ErreurMachine(Exception):
     """Machine injoignable, ou commande qui y a échoué."""
 
 
+# sans git (code déployé par copie d'un commit) : ce que git ignore ici
+IGNORES = {".venv", ".git", "__pycache__", ".pytest_cache", ".ruff_cache", "build", "dist"}
+
+
+def _fichiers_du_code(racine):
+    """Fichiers du code : suivis par git (et nouveaux non ignorés), ou à
+    défaut de git tous ceux du dossier, hors IGNORES."""
+    try:
+        sortie = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                                cwd=racine, capture_output=True, check=True).stdout
+        return {f for f in sortie.decode().split("\0") if f}
+    except (OSError, subprocess.CalledProcessError):
+        fichiers = set()
+        for dossier, sous, noms in os.walk(racine):
+            sous[:] = [d for d in sous if d not in IGNORES and not d.endswith(".egg-info")]
+            fichiers |= {os.path.relpath(os.path.join(dossier, n), racine) for n in noms if not n.endswith(".pyc")}
+        return fichiers
+
+
 def version_du_code(racine):
-    """(empreinte, fichiers) du code à copier sur les postes : fichiers
-    suivis par git (et nouveaux non ignorés), avec leur contenu."""
+    """(empreinte, fichiers) du code à copier sur les postes, d'après le
+    contenu de ses fichiers."""
     racine = Path(racine)
-    sortie = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-                            cwd=racine, capture_output=True, check=True).stdout
-    fichiers = sorted({f for f in sortie.decode().split("\0") if f and (racine / f).is_file()})
+    fichiers = sorted(f for f in _fichiers_du_code(racine) if (racine / f).is_file())
     empreinte = hashlib.sha256()
     for f in fichiers:
         empreinte.update(f.encode() + b"\0" + (racine / f).read_bytes() + b"\0")
@@ -83,8 +102,10 @@ def _chemin_shell(chemin):
 
 class Machine:
     def __init__(self, nom, ssh=None, poste=None, locale=False, coeurs=None, reserve=1, vitesse=1.0, code=None,
-                 charge=True):
+                 charge=True, options_ssh=()):
         self.nom, self.ssh, self.poste, self.locale = nom, ssh, poste, bool(locale)
+        # chemins de cette machine-ci (clé, hôtes connus) : `~` développé ici
+        self.options_ssh = [os.path.expanduser(o) if o.startswith("~") else o for o in options_ssh]
         self.coeurs, self.reserve, self.vitesse, self.code = coeurs, reserve, float(vitesse), code
         self.charge = bool(charge)  # tenir compte de ce que la machine fait d'autre
         if not self.locale and not self.poste:
@@ -104,7 +125,7 @@ class Machine:
     # --- commandes sur la machine -----------------------------------------------
     def commande(self, script):
         """argv qui exécute le script shell sur la machine."""
-        return ["ssh", *OPTIONS_SSH, self.ssh, script] if self.ssh else ["sh", "-c", script]
+        return ["ssh", *OPTIONS_SSH, *self.options_ssh, self.ssh, script] if self.ssh else ["sh", "-c", script]
 
     async def executer(self, script, entree=None, delai=DELAI_COMMANDE):
         """Sortie standard du script exécuté sur la machine ; `ErreurMachine`
@@ -127,7 +148,8 @@ class Machine:
         return f"{self.ssh}:{chemin}" if self.ssh else chemin
 
     async def _rsync(self, *arguments, entree=None):
-        commande = ["rsync", "-a", *(["-e", " ".join(["ssh", *OPTIONS_SSH])] if self.ssh else []), *arguments]
+        ssh = " ".join(shlex.quote(o) for o in ["ssh", *OPTIONS_SSH, *self.options_ssh])
+        commande = ["rsync", "-a", *(["-e", ssh] if self.ssh else []), *arguments]
         processus = await asyncio.create_subprocess_exec(
             *commande, stdin=asyncio.subprocess.PIPE if entree is not None else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)

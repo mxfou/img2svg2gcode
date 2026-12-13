@@ -901,3 +901,36 @@ def test_repartition_des_coeurs(monkeypatch):
     monkeypatch.setenv(ip.ENV_COEURS, "3")
     assert ip._nb_workers(10) == 3 and ip._nb_workers(2) == 2
     assert fils_openmp(3) == 1 and fils_openmp(1) == 3
+
+
+def test_commandes_d_une_machine(monkeypatch):
+    """ssh avec les options de la machine (clé dédiée…), `~` développé ici."""
+    from moteur.machines import OPTIONS_SSH, Machine
+    monkeypatch.setenv("HOME", "/maison")
+    m = Machine("pc", ssh="moi@pc", poste="~/poste", options_ssh=["-i", "~/.ssh/cle", "-o", "IdentitiesOnly=yes"])
+    assert m.commande("true") == ["ssh", *OPTIONS_SSH, "-i", "/maison/.ssh/cle", "-o", "IdentitiesOnly=yes",
+                                  "moi@pc", "true"]
+    assert Machine("essai", poste="/tmp/p").commande("true") == ["sh", "-c", "true"]
+
+
+def test_version_du_code_sans_git(tmp_path):
+    """Code déployé sans git (copie d'un commit) : même liste de fichiers et
+    même version que depuis le dépôt."""
+    import shutil
+    import subprocess
+    from moteur.machines import version_du_code
+    racine = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    archive = subprocess.run(["git", "archive", "--format=tar", "HEAD"], cwd=racine, capture_output=True,
+                             check=True).stdout
+    copie = tmp_path / "copie"
+    copie.mkdir()
+    subprocess.run(["tar", "-x", "-C", str(copie)], input=archive, check=True)
+    (copie / "moteur" / "__pycache__").mkdir(exist_ok=True)
+    (copie / "moteur" / "__pycache__" / "x.cpython-312.pyc").write_bytes(b"cache")
+    (copie / ".venv").mkdir()
+    (copie / ".venv" / "pyvenv.cfg").write_text("")
+    depot = tmp_path / "depot"
+    shutil.copytree(copie, depot, ignore=shutil.ignore_patterns(".venv", "__pycache__"))
+    subprocess.run(["git", "init", "-q"], cwd=depot, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=depot, check=True)
+    assert version_du_code(copie) == version_du_code(depot)

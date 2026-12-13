@@ -25,8 +25,8 @@ la machine) ne sont pas pris, sauf avec `charge = false`.
 
 Le poste de calcul d'une machine distante contient `code/` (copie du code du
 serveur, même version, avec son environnement Python installé par uv) et
-`donnees/` (entrées et résultats des nœuds qu'elle calcule, gardés pour les
-nœuds suivants). Le serveur y copie son code (rsync) et lance `uv sync`
+`donnees/` (entrées et résultats des nœuds qu'elle calcule, gardés une
+semaine pour les nœuds suivants). Le serveur y copie son code (rsync) et lance `uv sync`
 quand la version change, puis y démarre un lanceur (moteur/lanceur.py) par
 ssh : nœuds, journal et annulations passent par cette connexion, et les
 fichiers par rsync. Sans `ssh`, le poste est sur la machine du serveur
@@ -52,6 +52,7 @@ OPTIONS_SSH = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
 DELAI_COMMANDE = 900  # uv sync d'un poste neuf : téléchargements compris
 INTERVALLE = 30       # secondes entre deux relevés des machines
+JOURS_GARDES = 7      # entrées et résultats gardés sur un poste pour les calculs suivants
 
 
 class ErreurMachine(Exception):
@@ -151,8 +152,11 @@ class Machine:
     async def preparer(self, racine, version, fichiers, environnement):
         """Installe ou met à jour le poste (code de la version `version`,
         environnement Python), puis démarre son lanceur."""
-        script = (f"mkdir -p {_chemin_shell(self.poste)}/code {_chemin_shell(self.poste)}/donnees && "
-                  f"cd {_chemin_shell(self.poste)} && pwd && (cat code/.version 2>/dev/null || true)")
+        # (les toiles calculées ici il y a plus de JOURS_GARDES jours sont effacées)
+        script = (f"mkdir -p {_chemin_shell(self.poste)}/code {_chemin_shell(self.poste)}/donnees/toiles && "
+                  f"cd {_chemin_shell(self.poste)} && pwd && (cat code/.version 2>/dev/null || true) && "
+                  f"find donnees/toiles -mindepth 1 -maxdepth 1 -type d -mtime +{JOURS_GARDES} "
+                  "-exec rm -rf {} +")
         lignes = (await self.executer(script)).splitlines() + ["", ""]
         self.dossier, installee = lignes[0].strip(), lignes[1].strip()
         code = f"{self.dossier}/code"

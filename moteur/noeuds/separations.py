@@ -8,7 +8,7 @@ import shutil
 
 import img_process as ip
 from moteur.execution import versions
-from moteur.noeuds.outils import executer_gmic, q, versions_gmic
+from moteur.noeuds.outils import executer_en_parallele, executer_gmic, q, versions_gmic
 from moteur.registre import Port, Reglage, TypeNoeud, enregistrer
 
 # Encres du mode CMJN, dans l'ordre des canaux de `rgb2cmyk`, avec leur
@@ -124,6 +124,11 @@ class DeformationTramage(TypeNoeud):
             ctx.ajouter("images", f"{calque['nom']}.png", calque["nom"], calque["meta"])
 
 
+def _separer_couleurs(args):
+    """`ip.separer_couleurs_dans` dans un processus de calcul."""
+    return ip.separer_couleurs_dans(*args)
+
+
 class SeparationCouleurs(TypeNoeud):
     id = "separation_couleurs"
     version = 3
@@ -155,8 +160,10 @@ class SeparationCouleurs(TypeNoeud):
         if len(images) != 1:
             raise ValueError(f"{self.titre} : une seule image attendue, {len(images)} reçues")
         r = ctx.reglages
-        resume = ip.separer_couleurs_dans(images[0]["chemin"], str(ctx.dossier), r["nombre"], r["lissage"],
-                                          r["palette"], r["agrandissement"])
+        # G'MIC tourne dans un processus de calcul, jamais dans celui du nœud :
+        # compilé avec OpenMP, il bloquerait les processus créés ensuite par copie
+        (resume,) = executer_en_parallele(_separer_couleurs, [(
+            images[0]["chemin"], str(ctx.dossier), r["nombre"], r["lissage"], r["palette"], r["agrandissement"])])
         source = {"agrandissement": resume["agrandissement"], "largeur_source_px": resume["largeur_origine"],
                   "hauteur_source_px": resume["hauteur_origine"]}
         for rang, couleur in enumerate(resume["couleurs"], 1):

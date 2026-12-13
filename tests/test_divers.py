@@ -8,6 +8,7 @@ import pytest
 from PIL import Image
 
 import img_process as ip
+from tests.conftest import dans_un_processus
 
 RACINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -71,7 +72,7 @@ def test_separation_palette_imposee(tmp_path):
     img[:, :20] = (200, 30, 30)
     img[:, 20:40] = (30, 30, 200)
     Image.fromarray(img).save(tmp_path / "entree.png")
-    ip.separer_couleurs(str(tmp_path / "entree.png"), str(tmp_path), 5, 0, ["#ff0000", "#0000ff", "#00ff00"])
+    dans_un_processus(ip.separer_couleurs, str(tmp_path / "entree.png"), str(tmp_path), 5, 0, ["#ff0000", "#0000ff", "#00ff00"])
     dossier = tmp_path / "1-couleurs"
     # le vert n'a aucun pixel : pas de fichier
     assert sorted(os.listdir(dossier)) == ["aplats.png", "couleur1_ff0000.png", "couleur2_0000ff.png",
@@ -98,14 +99,14 @@ def test_agrandissement_avant_separation(tmp_path, monkeypatch):
     img = np.full((40, 60, 3), 255, dtype=np.uint8)
     img[:, :30] = (200, 30, 30)
     Image.fromarray(img).save(tmp_path / "entree.png")
-    ip.separer_couleurs(str(tmp_path / "entree.png"), str(tmp_path), 5, 1, ["#ff0000"], agrandissement=2)
+    dans_un_processus(ip.separer_couleurs, str(tmp_path / "entree.png"), str(tmp_path), 5, 1, ["#ff0000"], agrandissement=2)
     dossier = tmp_path / "1-couleurs"
     assert Image.open(dossier / "couleur1_ff0000.png").size == (120, 80)
     palette = json.load(open(dossier / "palette.json"))
     assert (palette["agrandissement"], palette["largeur_origine"], palette["hauteur_origine"]) == (2, 60, 40)
     # 60×40 = 2400 px : au plus 9600 px, l'agrandissement ×3 est ramené à ×2
     monkeypatch.setattr(ip, "PIXELS_MAX_AGRANDISSEMENT", 9600)
-    ip.separer_couleurs(str(tmp_path / "entree.png"), str(tmp_path), 5, 0, ["#ff0000"], agrandissement=3)
+    dans_un_processus(ip.separer_couleurs, str(tmp_path / "entree.png"), str(tmp_path), 5, 0, ["#ff0000"], agrandissement=3)
     assert Image.open(dossier / "couleur1_ff0000.png").size == (120, 80)
     assert json.load(open(dossier / "palette.json"))["agrandissement"] == 2
 
@@ -133,7 +134,7 @@ def test_normalisation_des_cartes_de_couleur(tmp_path, capsys):
     img[:, :60, 0] = 200
     img[:, :60, 1] = img[:, :60, 2] = np.linspace(0, 60, 60, dtype=np.uint8)
     Image.fromarray(img).save(tmp_path / "entree.png")
-    ip.separer_couleurs(str(tmp_path / "entree.png"), str(tmp_path), 5, 0, ["#c80000"])
+    dans_un_processus(ip.separer_couleurs, str(tmp_path / "entree.png"), str(tmp_path), 5, 0, ["#c80000"])
     carte = np.array(Image.open(tmp_path / "1-couleurs" / "couleur1_c80000.png"), dtype=float)
     hors_zone = carte == 255
     assert hors_zone[:, 70:].all() and not hors_zone[:, :50].any()
@@ -160,7 +161,11 @@ def test_normalisation_locale_sur_la_luminance():
     bibliothèque de la version installée de G'MIC (la numérotation change
     d'une version à l'autre : avec le mauvais numéro, la normalisation ne
     touche que la chrominance d'une image grise, c'est-à-dire presque rien)."""
+    assert dans_un_processus(_moyenne_apres_normalisation) > 140
+
+
+def _moyenne_apres_normalisation():
     import gmic
     images = gmic.ImageList()
     gmic.Gmic().run(f'input 4,4,1,1,100 ac "add 50",{ip.NORMALISATION_CANAUX}', images, gmic.StringList())
-    assert images[0].to_numpy().mean() > 140
+    return float(images[0].to_numpy().mean())

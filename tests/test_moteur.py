@@ -869,3 +869,4 @@ def test_rendu_dessin_svg(donnees):
     assert p_noir[:, 0].min() >= 10 - 0.01 and p_noir[:, 0].max() <= largeur - 10 + 0.01
     assert p_noir[:, 1].min() >= 10 - 0.01 and p_noir[:, 1].max() <= hauteur - 10 + 0.01
     assert abs(np.ptp(p_rouge[:, 0]) - 100) < 2 and np.ptp(p_noir[:, 0]) > 150
+

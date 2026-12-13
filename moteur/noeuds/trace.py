@@ -139,8 +139,10 @@ def _preparer_encre(args):
     places = traceur.placer(
         [(float(s.start.real), float(s.start.imag), float(s.end.real), float(s.end.imag)) for s in segments],
         float(resultat["attributs_svg"]["height"]), r["feuille"], r["orientation"], r["marge"])
+    # pas de « stylo » : la page du traceur cumule la longueur écrite par stylo,
+    # un nom d'encre généré (couleur1_1e1814) fausserait ces cumuls
     texte, bilan = traceur.texte_gcode(places, resultat["meme_point_final"], r["z_leve"], r["z_pose"],
-                                       r["vitesse"], encre_.get("nom") or nom, encre_.get("hex"))
+                                       r["vitesse"], None, encre_.get("hex"))
     with open(os.path.join(dossier, f"{nom}.gcode"), "w", encoding="utf-8") as f:
         f.write(texte)
     print(f"gcode : {nom} → terminé")

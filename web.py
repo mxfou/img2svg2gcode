@@ -1253,8 +1253,9 @@ async def route_traceur_envoyer(request):
         envois = []
         for _, nom, texte in fichiers:
             try:
-                reponse = requests.post(f"{adresse}/televerser", params={"nom": nom}, data=texte.encode("utf-8"),
-                                        headers={"X-Machines": "page"}, timeout=120)
+                # nom encodé : espace en %20, « + » en %2B (sinon lu comme une espace)
+                reponse = requests.post(f"{adresse}/televerser?nom={urllib.parse.quote(nom, safe='')}",
+                                        data=texte.encode("utf-8"), headers={"X-Machines": "page"}, timeout=120)
                 valeur = reponse.json()
                 ok = bool(reponse.ok and valeur.get("ok"))
                 envois.append({"nom": nom, "ok": ok, "erreur": None if ok else valeur.get("erreur") or reponse.reason})

@@ -16,7 +16,8 @@ hauteur du stylo et la vitesse en direct.
   lever en G0.
 - 3 décimales au plus, lignes de 126 caractères au plus.
 - En tête, des commentaires que la page lit au lieu de les calculer :
-  `traceur5`, `source`, `stylo`, `couleur` et `bilan` (longueurs, posers du
+  `traceur5`, `source`, `stylo` (seulement un stylo nommé : la page cumule
+  la longueur écrite par stylo), `couleur` et `bilan` (longueurs, posers du
   stylo, durée estimée et cadre de ce qui est écrit, calculés comme
   `bilan_gcode` de `preparer.py`, côté traceur).
 """

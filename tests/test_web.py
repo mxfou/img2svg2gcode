@@ -5,7 +5,6 @@ import json
 import os
 import signal
 import time
-import urllib.parse
 import zipfile
 
 import numpy as np
@@ -223,8 +222,9 @@ def test_envoi_au_traceur(tmp_path, monkeypatch):
             assert reponse.status_code == 200 and all(e["ok"] for e in reponse.json()["envois"])
     finally:
         serveur.shutdown()
-    assert sorted(urllib.parse.unquote(r[0]) for r in recus) == [
-        "/televerser?nom=pont+bleu_2828b4_3500.gcode", "/televerser?nom=pont+bleu_c81e1e_3500.gcode"]
+    assert sorted(r[0] for r in recus) == [
+        "/televerser?nom=pont%20bleu_2828b4_3500.gcode", "/televerser?nom=pont%20bleu_c81e1e_3500.gcode"]
+    assert all("; stylo:" not in r[2] and "; couleur: #" in r[2] for r in recus)  # pas de stylo nommé
     assert all(r[1] == "page" and r[2].startswith("; traceur5: 1\n; source: pont bleu.png\n") for r in recus)
 
 

@@ -54,7 +54,7 @@ Entre deux nœuds, les images passent par des PNG 8 ou 16 bits, comme dans GIMP 
 - **place** : la feuille (A3 par défaut, A4 ou A5, portrait ou paysage) est calée au coin avant gauche du traceur ; le dessin part du coin bas gauche de la feuille, à la **marge** choisie (0 mm par défaut). Un dessin qui dépasse de la feuille est refusé ;
 - **repère du traceur** : millimètres, coordonnées absolues, origine au coin avant gauche, Y vers le fond (le Y du SVG est retourné), tout dans la zone de 418 × 472 mm (un arrondi qui en sort est ramené sur le bord) ;
 - **stylo** : deux hauteurs seulement, levé (+3) et posé (−3), que la page remplace par celles du stylo du jour ; poser en `G1 Z-3 F2200`, l'**avance d'écriture** (3500 mm/min par défaut, au plus 12000) sur le premier segment de chaque trait, lever et déplacements à vide en `G0` ; à la fin, le parc (`G0 X2 Y470`) et `M2` ;
-- **en-tête** : `; traceur5: 1`, le stylo (le nom de l'encre), sa couleur et le **bilan** (commandes, longueurs écrite et à vide, posers du stylo, durée estimée, cadre de ce qui est écrit), calculé comme le fait la page du traceur.
+- **en-tête** : `; traceur5: 1`, la couleur et le **bilan** (commandes, longueurs écrite et à vide, posers du stylo, durée estimée, cadre de ce qui est écrit), calculé comme le fait la page du traceur.
 
 Les G-code se téléchargent un par un ou en zip sous le nom `<dessin>_<couleur>_<vitesse>.gcode` (la toile pour dessin, par exemple `pont_1e1814_3500.gcode`), avec `; source: <toile>` dans l'en-tête. Le bouton **Envoyer au traceur** les dépose directement dans la page du traceur (groupe « G-code prêts pour le traceur ») : son adresse se donne au serveur par `IMG2SVG2GCODE_TRACEUR` (`http://<hôte>:<port>`), et le bouton n'apparaît que si elle l'est.
 

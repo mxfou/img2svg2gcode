@@ -222,9 +222,16 @@ def test_fusion_des_toiles(tmp_path, monkeypatch):
     assert {g["image"]: len(g["toiles"]) for g in rapport["groupes"]} == {a: 2, b: 1}
     assert sorted(donnees.lister()) == avant and not (donnees.racine / ".fusion").exists()
 
+    # ce qui empêche la fusion : un résultat à jour perdu, un résultat payé changé, un autre calcul
+    assert fusion._ecart(("jamais", "e", None, False), ("a_jour", "e", "e", False)) is None
+    assert fusion._ecart(("a_jour", "e", "e", False), ("perime", "e", "f", False)) == "a_jour → perime"
+    assert fusion._ecart(("perime", "e", "f", True), ("perime", "e", "g", True)) == "résultat payé changé"
+    assert fusion._ecart(("jamais", "e", None, False), ("jamais", "x", None, False)) == "calcul différent"
+
     # un nœud qui changerait d'état : rien n'est changé
     with monkeypatch.context() as m:
-        m.setattr(fusion, "_etats", lambda t, dossier, env: {i: str(dossier) for i in t["noeuds"]})
+        m.setattr(fusion, "_etats", lambda t, dossier, env: {i: ("a_jour", str(dossier), None, False)
+                                                              for i in t["noeuds"]})
         rapport = fusion.fusionner(donnees, journal=lambda _: None)
     assert rapport["ecarts"] and not rapport["fait"] and sorted(donnees.lister()) == avant
 

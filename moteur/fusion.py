@@ -148,6 +148,24 @@ def _etats(toile, dossier, env):
             for i, e in execution.etats(toile, dossier, env).items()}
 
 
+# un nœud jamais exécuté (ou périmé) peut devenir à jour : son nœud fusionné
+# a le résultat d'une autre toile (même calcul)
+MIEUX = {("jamais", "a_jour"), ("perime", "a_jour"), ("jamais", "perime")}
+
+
+def _ecart(avant, apres):
+    """Ce qui empêche la fusion pour un nœud : même calcul (empreinte), et ni
+    perte d'un résultat à jour, ni changement d'un résultat payé gardé."""
+    etat, empreinte, resultat, garde = avant
+    if empreinte != apres[1]:
+        return "calcul différent"
+    if garde and (not apres[3] or resultat != apres[2]):
+        return "résultat payé changé"
+    if etat != apres[0] and (etat, apres[0]) not in MIEUX:
+        return f"{etat} → {apres[0]}"
+    return None
+
+
 def fusionner(donnees, a_blanc=False, journal=print):
     """Fusionne les toiles de `donnees` (une par image) ; retourne le rapport
     {"groupes": [...], "sans_image": [...], "ecarts": [...], "fait": bool}."""
@@ -188,9 +206,8 @@ def fusionner(donnees, a_blanc=False, journal=print):
             for ident, toile in membres:
                 avant = _etats(toile, donnees.dossier_toile(ident), donnees.env)
                 for vieux, nouveau in correspondances[ident].items():
-                    if avant[vieux] != apres[nouveau]:
-                        rapport["ecarts"].append(f"{image} : {ident}/{vieux} {avant[vieux][0]} → "
-                                                 f"{nouveau} {apres[nouveau][0]}")
+                    if raison := _ecart(avant[vieux], apres[nouveau]):
+                        rapport["ecarts"].append(f"{image} : {ident}/{vieux} → {nouveau} : {raison}")
             rapport["groupes"].append({
                 "image": image, "nom": nom_image, "renommer": renommer, "noeuds": len(neuve["noeuds"]),
                 "branches": [c["titre"] for c in neuve["cadres"].values()],

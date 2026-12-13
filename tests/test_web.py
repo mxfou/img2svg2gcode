@@ -17,9 +17,10 @@ import web
 ENTETES = {"X-Atelier": "1"}
 
 
-def _png(largeur=60, hauteur=40):
+def _png(largeur=60, hauteur=40, variante=0):
     img = np.full((hauteur, largeur, 3), 255, dtype=np.uint8)
     img[:, : largeur // 2] = (200, 30, 30)
+    img[0, 0] = (variante, 255, 255)  # une autre image pour la bibliothèque (pas un doublon)
     img[:, largeur // 2:, 2] = np.linspace(80, 220, largeur - largeur // 2, dtype=np.uint8)
     img[:, largeur // 2:, :2] = 40
     tampon = io.BytesIO()
@@ -43,22 +44,34 @@ def _attendre(client, ident, etats=("termine", "echec", "annule", "interrompu"),
     raise AssertionError(f"toile {ident} : pas fini en {delai} s")
 
 
-def _image(client):
-    reponse = client.post("/api/bibliotheque", content=_png(), headers={"X-Nom-Fichier": "pont%20bleu.png"})
+_VARIANTES = iter(range(1, 255))
+
+
+def _image(client, nom="pont%20bleu.png"):
+    """Une nouvelle image dans la bibliothèque (chaque appel : une autre)."""
+    reponse = client.post("/api/bibliotheque", content=_png(variante=next(_VARIANTES)),
+                          headers={"X-Nom-Fichier": nom})
     assert reponse.status_code == 201
     return reponse.json()
 
 
-def _toile(client, **reglages):
-    """Toile du modèle couleurs ; `reglages` {nœud: {clé: valeur}} est
-    appliqué puis enregistré."""
-    ident = client.post("/api/toiles", json={"modele": "couleurs", "image": _image(client)["id"]}).json()["id"]
-    if reglages:
-        toile = client.get(f"/api/toiles/{ident}").json()["toile"]
-        for noeud, valeurs in reglages.items():
-            toile["noeuds"][noeud]["reglages"].update(valeurs)
-        reponse = client.put(f"/api/toiles/{ident}", json={"toile": toile, "revision": toile["revision"]})
-        assert reponse.status_code == 200
+def _toile_vide(client):
+    """Toile d'une nouvelle image : (identifiant, toile)."""
+    reponse = client.post(f"/api/images/{_image(client)['id']}/toile", json={})
+    assert reponse.status_code == 201
+    ident = reponse.json()["id"]
+    return ident, client.get(f"/api/toiles/{ident}").json()["toile"]
+
+
+def _toile(client, modele="couleurs", **reglages):
+    """Toile d'une nouvelle image avec une branche du modèle ; `reglages`
+    {nœud: {clé: valeur}} est appliqué ; le tout est enregistré."""
+    ident, toile = _toile_vide(client)
+    toile = client.post(f"/api/toiles/{ident}/branche", json={"modele": modele, "toile": toile}).json()["toile"]
+    for noeud, valeurs in reglages.items():
+        toile["noeuds"][noeud]["reglages"].update(valeurs)
+    reponse = client.put(f"/api/toiles/{ident}", json={"toile": toile, "revision": toile["revision"]})
+    assert reponse.status_code == 200
     return ident
 
 
@@ -68,12 +81,13 @@ def test_requetes_refusees(tmp_path):
     with TestClient(app, base_url="http://atelier:8765") as c:
         assert c.get("/api/toiles").status_code == 200
         # sans l'en-tête X-Atelier, ou venue d'un autre site : refusée
-        assert c.post("/api/toiles", json={"modele": "cmjn"}).status_code == 403
-        assert c.post("/api/toiles", json={"modele": "cmjn"},
+        vide = {"toile": {"format": 1, "noeuds": {}}}
+        assert c.post("/api/toiles", json=vide).status_code == 403
+        assert c.post("/api/toiles", json=vide,
                       headers={**ENTETES, "Origin": "http://mechant.example"}).status_code == 403
-        assert c.post("/api/toiles", json={"modele": "cmjn"},
+        assert c.post("/api/toiles", json=vide,
                       headers={**ENTETES, "Sec-Fetch-Site": "cross-site"}).status_code == 403
-        assert c.post("/api/toiles", json={"modele": "cmjn"},
+        assert c.post("/api/toiles", json=vide,
                       headers={**ENTETES, "Origin": "http://atelier:8765"}).status_code == 201
         # nom d'hôte inattendu (DNS rebinding)
         assert c.get("/api/toiles", headers={"Host": "autre.example"}).status_code == 403
@@ -96,15 +110,40 @@ def test_bibliotheque(client):
     liste = client.get("/api/bibliotheque").json()
     assert [f["id"] for f in liste["images"]] == [fiche["id"]]
     assert client.get(f"/api/bibliotheque/{fiche['id']}/vignette").status_code == 200
-    assert client.get(f"/api/bibliotheque/{fiche['id']}/image").content == _png()
+    original = client.get(f"/api/bibliotheque/{fiche['id']}/image").content
     assert client.post("/api/bibliotheque", content=b"rien").status_code == 400
-    # une image utilisée par une toile ne peut pas être supprimée
-    client.post("/api/toiles", json={"modele": "cmjn", "image": fiche["id"]})
+    # la même image envoyée de nouveau : pas de doublon, sa fiche (200)
+    reponse = client.post("/api/bibliotheque", content=original, headers={"X-Nom-Fichier": "copie.png"})
+    assert reponse.status_code == 200 and reponse.json()["id"] == fiche["id"] and reponse.json()["deja"]
+    assert len(client.get("/api/bibliotheque").json()["images"]) == 1
+
+    # la toile d'une image : créée une fois, avec son seul nœud Image
+    assert client.post(f"/api/images/{fiche['id']}/toile", json={}).json() == {"id": fiche["id"]}
+    assert client.post(f"/api/images/{fiche['id']}/toile", json={}).status_code == 200
+    assert client.post("/api/images/20990101-000000-abcdef/toile", json={}).status_code == 404
+    toile = client.get(f"/api/toiles/{fiche['id']}").json()["toile"]
+    assert list(toile["noeuds"]) == ["image"] and toile["nom"] == "pont bleu.png"
+    [resume] = client.get("/api/toiles").json()
+    assert resume["apercu"] == f"/api/bibliotheque/{fiche['id']}/vignette" and resume["branches"] == 0
+    # son image de départ ne peut être ni retirée ni changée
+    sans = {**toile, "noeuds": {}}
+    assert client.put(f"/api/toiles/{fiche['id']}", json={"toile": sans, "revision": 1}).status_code == 400
+    # renommer la toile renomme l'image
+    toile["nom"] = "le pont"
+    assert client.put(f"/api/toiles/{fiche['id']}", json={"toile": toile, "revision": 1}).status_code == 200
+    assert client.get("/api/bibliotheque").json()["images"][0]["nom"] == "le pont"
+
+    # une image qui sert de référence dans une autre toile ne peut pas être supprimée
+    autre, toile_autre = _toile_vide(client)
+    toile_autre["noeuds"]["reference"] = {"type": "image", "position": [0, 300], "reglages": {"image": fiche["id"]}}
+    assert client.put(f"/api/toiles/{autre}", json={"toile": toile_autre, "revision": 1}).status_code == 200
     reponse = client.delete(f"/api/bibliotheque/{fiche['id']}")
     assert reponse.status_code == 409 and "pont bleu.png" in reponse.json()["erreur"]
-    autre = _image(client)
-    assert client.delete(f"/api/bibliotheque/{autre['id']}").status_code == 204
-    assert client.get(f"/api/bibliotheque/{autre['id']}/image").status_code == 404
+    # supprimer une image supprime sa toile
+    assert client.delete(f"/api/bibliotheque/{autre}").status_code == 204
+    assert client.get(f"/api/bibliotheque/{autre}/image").status_code == 404
+    assert client.get(f"/api/toiles/{autre}").status_code == 404
+    assert client.delete(f"/api/bibliotheque/{fiche['id']}").status_code == 204
 
 
 # --- toiles -------------------------------------------------------------------
@@ -112,16 +151,17 @@ def test_toile_revisions_et_conflit(client):
     ident = _toile(client)
     donnees = client.get(f"/api/toiles/{ident}").json()
     toile = donnees["toile"]
-    assert toile["nom"] == "pont bleu.png" and toile["revision"] == 1
+    r = toile["revision"]
+    assert toile["nom"] == "pont bleu.png"
     assert {e["etat"] for e in donnees["etats"].values()} == {"jamais"}
     toile["noeuds"]["gravure"]["reglages"]["density"] = 70.0
-    reponse = client.put(f"/api/toiles/{ident}", json={"toile": toile, "revision": 1})
-    assert reponse.status_code == 200 and reponse.json()["revision"] == 2
-    # une autre page qui travaillait sur la révision 1 : conflit
-    reponse = client.put(f"/api/toiles/{ident}", json={"toile": toile, "revision": 1})
-    assert reponse.status_code == 409 and reponse.json()["revision"] == 2
+    reponse = client.put(f"/api/toiles/{ident}", json={"toile": toile, "revision": r})
+    assert reponse.status_code == 200 and reponse.json()["revision"] == r + 1
+    # une autre page qui travaillait sur la révision précédente : conflit
+    reponse = client.put(f"/api/toiles/{ident}", json={"toile": toile, "revision": r})
+    assert reponse.status_code == 409 and reponse.json()["revision"] == r + 1
     toile["noeuds"]["gravure"]["reglages"]["density"] = 900
-    assert client.put(f"/api/toiles/{ident}", json={"toile": toile, "revision": 2}).status_code == 400
+    assert client.put(f"/api/toiles/{ident}", json={"toile": toile, "revision": r + 1}).status_code == 400
     assert client.get("/api/toiles").json()[0]["id"] == ident
     assert client.delete(f"/api/toiles/{ident}").status_code == 204
     assert client.get(f"/api/toiles/{ident}").status_code == 404
@@ -162,16 +202,18 @@ def test_execution_complete(client, capfd):
     url = f"/api/toiles/{ident}/miniatures/separation/{separation['empreinte']}/{luminosite}"
     assert client.get(url).status_code == 200
     archive = zipfile.ZipFile(io.BytesIO(client.get(f"/api/toiles/{ident}/gcode.zip?noeud=gcode").content))
-    # G-code « prêts » pour le traceur n°5 : <dessin>_<couleur>_<vitesse>.gcode, la toile pour source
-    assert sorted(archive.namelist()) == ["pont bleu_2828b4_3500.gcode", "pont bleu_c81e1e_3500.gcode", "toile.json"]
-    assert archive.read("pont bleu_c81e1e_3500.gcode").decode().startswith("; traceur5: 1\n; source: pont bleu.png\n")
+    # G-code « prêts » pour le traceur n°5 : <dessin>_<branche>_<couleur>_<vitesse>.gcode, la toile pour source
+    assert sorted(archive.namelist()) == ["pont bleu_Couleurs_2828b4_3500.gcode",
+                                          "pont bleu_Couleurs_c81e1e_3500.gcode", "toile.json"]
+    assert archive.read("pont bleu_Couleurs_c81e1e_3500.gcode").decode().startswith(
+        "; traceur5: 1\n; source: pont bleu.png\n")
     reponse = client.get(f"/api/toiles/{ident}/gcode?noeud=gcode&calque=couleur1_c81e1e")
-    assert "pont%20bleu_c81e1e_3500.gcode" in reponse.headers["content-disposition"]
-    assert reponse.text == archive.read("pont bleu_c81e1e_3500.gcode").decode()
+    assert "pont%20bleu_Couleurs_c81e1e_3500.gcode" in reponse.headers["content-disposition"]
+    assert reponse.text == archive.read("pont bleu_Couleurs_c81e1e_3500.gcode").decode()
     assert client.get(f"/api/toiles/{ident}/gcode?noeud=gcode&calque=inconnu").status_code == 404
     assert client.get(f"/api/toiles/{ident}/gcode.zip?noeud=rendu").status_code == 404
-    # la liste montre la superposition rendue
-    assert "/miniatures/rendu/" in client.get("/api/toiles").json()[0]["apercu"]
+    # la liste montre toujours l'image de départ
+    assert client.get("/api/toiles").json()[0]["apercu"] == f"/api/bibliotheque/{ident}/vignette"
 
     # rien à refaire ; puis un seul nœud forcé
     client.post(f"/api/toiles/{ident}/executer", json={})
@@ -223,7 +265,8 @@ def test_envoi_au_traceur(tmp_path, monkeypatch):
     finally:
         serveur.shutdown()
     assert sorted(r[0] for r in recus) == [
-        "/televerser?nom=pont%20bleu_2828b4_3500.gcode", "/televerser?nom=pont%20bleu_c81e1e_3500.gcode"]
+        "/televerser?nom=pont%20bleu_Couleurs_2828b4_3500.gcode",
+        "/televerser?nom=pont%20bleu_Couleurs_c81e1e_3500.gcode"]
     assert all("; stylo:" not in r[2] and "; couleur: #" in r[2] for r in recus)  # pas de stylo nommé
     assert all(r[1] == "page" and r[2].startswith("; traceur5: 1\n; source: pont bleu.png\n") for r in recus)
 
@@ -502,54 +545,79 @@ def test_version_de_la_page(tmp_path):
     assert web.version_interface(tmp_path) != avant
 
 
-def test_modeles_enregistres_depuis_une_toile(client):
-    """Une toile enregistrée comme modèle : sans son image ni ses résultats ;
-    une nouvelle toile faite avec reçoit la sienne. Même nom : 409, sauf à
-    remplacer ; renommer et supprimer."""
-    ident = _toile(client, separation={"nombre": 3})
-    toile = client.get(f"/api/toiles/{ident}").json()["toile"]
+def test_branches_et_modeles(client):
+    """Une branche ajoutée depuis un modèle intégré ou enregistré ; un modèle
+    fait d'une sélection (sans l'image de la toile, avec réglages et notes).
+    Même nom : 409, sauf à remplacer ; renommer et supprimer."""
+    ident, toile = _toile_vide(client)
+    reponse = client.post(f"/api/toiles/{ident}/branche", json={"modele": "cmjn", "toile": toile})
+    assert reponse.status_code == 200
+    ajout = reponse.json()
+    toile = ajout["toile"]
+    assert "cmjn" in ajout["noeuds"] and toile["cadres"][ajout["cadre"]]["titre"] == "CMJN"
+    assert toile["noeuds"]["cmjn"]["entrees"]["image"] == [{"noeud": "image", "port": "image"}]
+    # rien n'est enregistré : la page reprend la toile
+    assert list(client.get(f"/api/toiles/{ident}").json()["toile"]["noeuds"]) == ["image"]
+    # sans toile dans la requête : l'enregistrée ; branchée sur un autre nœud
+    assert client.post(f"/api/toiles/{ident}/branche", json={"modele": "cmjn"}).status_code == 200
+    reponse = client.post(f"/api/toiles/{ident}/branche", json={"modele": "cmjn", "toile": toile, "point": "gcode"})
+    assert reponse.status_code == 400 and "sélectionne un nœud" in reponse.json()["erreur"]
+    assert client.post(f"/api/toiles/{ident}/branche", json={"modele": "inconnu"}).status_code == 400
+    assert client.post(f"/api/toiles/{ident}/branche", json={"modele": "perso:20990101-000000-abcdef"}
+                       ).status_code == 404
+
+    toile["noeuds"]["gravure"]["reglages"]["radius"] = 0.7
     toile["notes"] = {"n1": {"position": [0, 200], "taille": [200, 100], "texte": "ma recette"}}
-    toile["noeuds"]["image"]["titre"] = "la photo"
-    assert client.post("/api/modeles", json={"toile": toile, "titre": "  "}).status_code == 400
-    reponse = client.post("/api/modeles", json={"toile": toile, "titre": "Ma  recette"})
+    selection = {"toile": toile, "noeuds": ["image", "cmjn", "niveaux", "gravure"], "notes": ["n1"]}
+    assert client.post("/api/modeles", json={**selection, "titre": "  "}).status_code == 400
+    assert client.post("/api/modeles", json={**selection, "noeuds": "cmjn", "titre": "x"}).status_code == 400
+    reponse = client.post("/api/modeles", json={**selection, "noeuds": ["niveaux", "deformation"], "titre": "x"})
+    assert reponse.status_code == 400 and "plusieurs sorties extérieures" in reponse.json()["erreur"]
+    reponse = client.post("/api/modeles", json={**selection, "titre": "Ma  recette"})
     assert reponse.status_code == 201
     modele = reponse.json()["id"]
     [resume] = client.get("/api/modeles").json()
-    assert resume["id"] == modele and resume["titre"] == "Ma recette" and resume["noeuds"] == len(toile["noeuds"])
+    assert resume["id"] == modele and resume["titre"] == "Ma recette" and resume["noeuds"] == 3
 
     # même nom (casse comprise) : refusé, puis remplacé
-    toile["noeuds"]["separation"]["reglages"]["nombre"] = 4
-    reponse = client.post("/api/modeles", json={"toile": toile, "titre": "ma recette"})
+    reponse = client.post("/api/modeles", json={**selection, "titre": "ma recette"})
     assert reponse.status_code == 409 and reponse.json()["id"] == modele
-    assert client.post("/api/modeles", json={"toile": toile, "titre": "ma recette", "remplacer": True}
+    assert client.post("/api/modeles", json={**selection, "titre": "ma recette", "remplacer": True}
                        ).json()["id"] == modele
     assert len(client.get("/api/modeles").json()) == 1
 
-    # nouvelle toile avec une autre image : tout est repris, sauf l'image et les résultats
-    image = _image(client)["id"]
-    nouvelle = client.post("/api/toiles", json={"modele_perso": modele, "image": image}).json()["id"]
-    reponse = client.get(f"/api/toiles/{nouvelle}").json()
-    copie = reponse["toile"]
-    assert copie["noeuds"]["image"]["reglages"]["image"] == image
-    assert copie["noeuds"]["image"]["titre"] == "la photo" and copie["notes"]["n1"]["texte"] == "ma recette"
-    assert copie["noeuds"]["separation"]["reglages"]["nombre"] == 4
-    assert copie["nom"] == "pont bleu.png" and copie["revision"] == 1
-    assert {n: (v["type"], v["entrees"]) for n, v in copie["noeuds"].items()} == {
-        n: (v["type"], v["entrees"]) for n, v in toile["noeuds"].items()}
-    assert all(e["etat"] != "a_jour" for e in reponse["etats"].values())
-    # le modèle lui-même n'a pas d'image
-    sans_image = client.post("/api/toiles", json={"modele_perso": modele}).json()["id"]
-    assert not client.get(f"/api/toiles/{sans_image}").json()["toile"]["noeuds"]["image"]["reglages"].get("image")
-    assert client.post("/api/toiles", json={"modele_perso": "20990101-000000-abcdef"}).status_code == 404
-    assert client.post("/api/toiles", json={"modele_perso": "../toiles"}).status_code == 404
+    # la branche enregistrée, ajoutée à la toile d'une autre image
+    autre, toile_autre = _toile_vide(client)
+    ajout = client.post(f"/api/toiles/{autre}/branche", json={"modele": f"perso:{modele}", "toile": toile_autre}
+                        ).json()
+    copie = ajout["toile"]
+    assert sorted(ajout["noeuds"]) == ["cmjn", "gravure", "niveaux"]
+    assert copie["noeuds"]["gravure"]["reglages"]["radius"] == 0.7
+    assert copie["cadres"][ajout["cadre"]]["titre"] == "ma recette"  # titre du modèle remplacé
+    assert [n["texte"] for n in copie["notes"].values()] == ["ma recette"]
+    assert copie["noeuds"]["image"]["reglages"]["image"] == autre
+    assert client.put(f"/api/toiles/{autre}", json={"toile": copie, "revision": 1}).status_code == 200
 
     # renommer (pas sur le nom d'un autre), supprimer
-    autre = client.post("/api/modeles", json={"toile": toile, "titre": "Autre"}).json()["id"]
+    autre_modele = client.post("/api/modeles", json={**selection, "titre": "Autre"}).json()["id"]
     assert client.put(f"/api/modeles/{modele}", json={"titre": "autre"}).status_code == 409
     assert client.put(f"/api/modeles/{modele}", json={"titre": "Recette du pont"}).status_code == 204
     assert [m["titre"] for m in client.get("/api/modeles").json()] == ["Autre", "Recette du pont"]
-    assert client.delete(f"/api/modeles/{autre}").status_code == 204
+    assert client.delete(f"/api/modeles/{autre_modele}").status_code == 204
     assert [m["id"] for m in client.get("/api/modeles").json()] == [modele]
     assert client.put("/api/modeles/inconnu", json={"titre": "x"}).status_code == 404
     # modifier sans l'en-tête X-Atelier : refusé
     assert client.delete(f"/api/modeles/{modele}", headers={"X-Atelier": ""}).status_code == 403
+
+
+def test_toile_de_generation(client):
+    """La toile cachée de « Créer une image avec Venice » : un nœud Générer,
+    absente de la liste des toiles."""
+    assert client.post("/api/generation", json={}).json() == {"id": "generation"}
+    toile = client.get("/api/toiles/generation").json()["toile"]
+    assert {i: n["type"] for i, n in toile["noeuds"].items()} == {"generer": "venice_generer"}
+    toile["noeuds"]["generer"]["reglages"]["consigne"] = "un pont"
+    assert client.put("/api/toiles/generation", json={"toile": toile, "revision": 1}).status_code == 200
+    assert client.post("/api/generation", json={}).status_code == 200
+    assert client.get("/api/toiles/generation").json()["toile"]["noeuds"]["generer"]["reglages"]["consigne"] == "un pont"
+    assert client.get("/api/toiles").json() == []

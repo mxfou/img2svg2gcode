@@ -204,10 +204,242 @@ def terminaux(toile):
 
 
 # ---------------------------------------------------------------------------
-# Modèles : toiles toutes faites (modeles/<nom>.json)
+# Une toile par image ; branches et modèles
 # ---------------------------------------------------------------------------
+# Une toile appartient à une image de la bibliothèque (même identifiant) : son
+# nœud `image` est l'image de départ. On y ajoute des branches, chacune tirée
+# d'un modèle : les modèles intégrés (modeles/<nom>.json) et ceux enregistrés
+# depuis une sélection de nœuds. Une branche est un document JSON :
+#
+#     {"noeuds": {...}, "notes": {...},
+#      "entree": [{"noeud": "cmjn", "port": "image"}, ...]}
+#
+# `entree` liste les entrées de ses nœuds à brancher sur le point d'attache
+# (l'image, ou un autre nœud) : toutes du même type de données.
+
+NOEUD_IMAGE = "image"
+TAILLE_NOEUD = (210, 170)          # taille indicative d'un nœud (plan.js)
+MARGES_CADRE = (30, 60, 30, 30)    # gauche, haut, droite, bas (editeur.js, ajouterCadre)
+ECART_BRANCHES = 80
+DECALAGE_BRANCHE = 260             # d'un nœud au suivant dans les modèles
+
+
+def toile_d_image(image, nom=""):
+    """Toile neuve d'une image : son seul nœud Image."""
+    toile = nouvelle_toile(nom)
+    toile["noeuds"][NOEUD_IMAGE] = {"type": "image", "position": [0, 0], "reglages": {"image": image},
+                                    "entrees": {}}
+    return valider(toile)[0]
+
+
+def est_image_principale(toile, ident, image):
+    """Le nœud `ident` est-il un nœud Image de l'image `image` (celle de la toile) ?"""
+    noeud = toile["noeuds"].get(ident)
+    return bool(noeud and noeud["type"] == "image" and image and noeud["reglages"].get("image") == image)
+
+
+def _identifiant_libre(base, pris):
+    """Comme `nouvelIdentifiant` de la page : `base`, sinon `base_2`, `base_3`…"""
+    base = re.sub(r"[^A-Za-z0-9_-]+", "_", base.removeprefix("gmic:"))[:32] or "noeud"
+    ident, k = base, 2
+    while ident in pris:
+        ident, k = f"{base}_{k}", k + 1
+    return ident
+
+
+def _titre_libre(titre, pris):
+    titre = titre.strip() or "Branche"
+    propre, k = titre, 2
+    while propre.casefold() in {p.casefold() for p in pris}:
+        propre, k = f"{titre} {k}", k + 1
+    return propre
+
+
+def _boites(toile, noeuds=None):
+    """Rectangles [x0, y0, x1, y1] des nœuds (taille indicative), notes et cadres."""
+    boites = []
+    for ident, noeud in toile["noeuds"].items():
+        if noeuds is None or ident in noeuds:
+            x, y = noeud["position"]
+            boites.append([x, y, x + TAILLE_NOEUD[0], y + TAILLE_NOEUD[1]])
+    if noeuds is None:
+        for champ in ("notes", "cadres"):
+            for element in toile.get(champ, {}).values():
+                x, y = element["position"]
+                boites.append([x, y, x + element["taille"][0], y + element["taille"][1]])
+    return boites
+
+
+def _englobant(boites):
+    if not boites:
+        return None
+    return [min(b[0] for b in boites), min(b[1] for b in boites), max(b[2] for b in boites), max(b[3] for b in boites)]
+
+
+def cadre_du_noeud(toile, ident):
+    """Titre du plus petit cadre qui contient le centre du nœud `ident` (la
+    branche où il se trouve), ou ""."""
+    x, y = toile["noeuds"][ident]["position"]
+    x, y = x + TAILLE_NOEUD[0] / 2, y + TAILLE_NOEUD[1] / 2
+    dedans = [c for c in toile.get("cadres", {}).values()
+              if c["position"][0] <= x <= c["position"][0] + c["taille"][0]
+              and c["position"][1] <= y <= c["position"][1] + c["taille"][1]]
+    return min(dedans, key=lambda c: c["taille"][0] * c["taille"][1])["titre"].strip() if dedans else ""
+
+
+def branche_du_gcode(toile, ident):
+    """Ce qui distingue les fichiers du nœud G-code `ident` de ceux des autres
+    nœuds G-code de la toile : le titre de sa branche (cadre), et son
+    identifiant si un autre nœud G-code est dans la même (ou comme lui hors
+    de tout cadre)."""
+    branche = cadre_du_noeud(toile, ident)
+    voisins = [i for i, n in toile["noeuds"].items()
+               if i != ident and n["type"] == toile["noeuds"][ident]["type"]
+               and cadre_du_noeud(toile, i).casefold() == branche.casefold()]
+    return f"{branche}_{ident}" if voisins and branche else (ident if voisins else branche)
+
+
+def valider_branche(branche):
+    """Branche contrôlée (nœuds valides, flèches internes, entrées d'un même
+    type) et type de données de son entrée (None si elle n'en a pas)."""
+    if not isinstance(branche, dict):
+        raise ValueError("branche invalide")
+    temporaire = valider({"format": FORMAT, "noeuds": branche.get("noeuds") or {},
+                          "notes": branche.get("notes") or {}}, strict=False)[0]
+    if not temporaire["noeuds"]:
+        raise ValueError("branche sans nœud")
+    entree, types = [], set()
+    for e in branche.get("entree") or []:
+        if not isinstance(e, dict) or e.get("noeud") not in temporaire["noeuds"]:
+            raise ValueError("entrée de branche sur un nœud inconnu")
+        noeud = temporaire["noeuds"][e["noeud"]]
+        port = next((p for p in registre.type_noeud(noeud["type"]).entrees if p.nom == e.get("port")), None)
+        if port is None:
+            raise ValueError(f"entrée de branche inconnue : {e['noeud']}.{e.get('port')}")
+        propre = {"noeud": e["noeud"], "port": port.nom}
+        if propre not in entree:
+            entree.append(propre)
+            types.add(port.type)
+    if len(types) > 1:
+        raise ValueError("les entrées d'une branche doivent recevoir le même type de données")
+    propre = {"noeuds": temporaire["noeuds"], "notes": temporaire["notes"], "entree": entree}
+    return propre, (types.pop() if types else None)
+
+
+def ajouter_branche(toile, branche, point=NOEUD_IMAGE, titre="", reglages=None, cadre=True, strict=True):
+    """
+    Ajoute `branche` à `toile` (copie) : ses entrées branchées sur la première
+    sortie compatible du nœud `point`, ses nœuds placés sous le contenu
+    existant et entourés d'un cadre `titre` (rendu unique). `reglages`
+    ({nœud du modèle: {clé: valeur}}) remplace des réglages du modèle.
+
+    Retourne (toile, {nœud du modèle: nœud de la toile}, cadre ou None).
+    """
+    toile = copy.deepcopy(toile)
+    branche, type_entree = valider_branche(branche)
+    lien = None
+    if type_entree is not None:
+        if point not in toile["noeuds"]:
+            raise ValueError("choisis le nœud sur lequel brancher la branche")
+        source = toile["noeuds"][point]
+        sortie = next((p for p in registre.type_noeud(source["type"]).sorties_du_noeud(source["reglages"])
+                       if p.type == type_entree), None)
+        if sortie is None:
+            raise ValueError(f"ce modèle reçoit des {registre.TYPES_DONNEES[type_entree]} : sélectionne un nœud "
+                             "qui en produit (ou aucun nœud pour le brancher sur l'image)")
+        lien = {"noeud": point, "port": sortie.nom}
+
+    pris, correspondance = set(toile["noeuds"]), {}
+    for ident in branche["noeuds"]:
+        correspondance[ident] = _identifiant_libre(ident, pris)
+        pris.add(correspondance[ident])
+    for ident, valeurs in (reglages or {}).items():
+        if ident not in branche["noeuds"]:
+            raise ValueError(f"nœud inconnu dans le modèle : {ident}")
+        branche["noeuds"][ident]["reglages"].update(valeurs)
+
+    # Placement : à droite du point d'attache, sous tout ce qui n'est pas lui
+    boite = _englobant(_boites(branche))
+    if lien:
+        x_depart, y_point = toile["noeuds"][point]["position"]
+        x_depart += DECALAGE_BRANCHE
+    else:
+        x_depart, y_point = 0, 0
+    autres = {**toile, "noeuds": {i: n for i, n in toile["noeuds"].items() if i != point}}
+    occupe = _englobant(_boites(autres))
+    y_depart = y_point if occupe is None else max(y_point, occupe[3] + ECART_BRANCHES + MARGES_CADRE[1])
+    dx, dy = x_depart - boite[0], y_depart - boite[1]
+
+    for ident, noeud in branche["noeuds"].items():
+        neuf = copy.deepcopy(noeud)
+        neuf["position"] = [noeud["position"][0] + dx, noeud["position"][1] + dy]
+        neuf["entrees"] = {port: [{**l, "noeud": correspondance[l["noeud"]]} for l in liens]
+                           for port, liens in noeud["entrees"].items()}
+        toile["noeuds"][correspondance[ident]] = neuf
+    for e in branche["entree"]:
+        liens = toile["noeuds"][correspondance[e["noeud"]]]["entrees"].setdefault(e["port"], [])
+        if lien not in liens:
+            liens.insert(0, dict(lien))
+    for note in branche["notes"].values():
+        ident = _identifiant_libre("note", toile["notes"])
+        toile["notes"][ident] = {**copy.deepcopy(note), "position": [note["position"][0] + dx, note["position"][1] + dy]}
+
+    ident_cadre = None
+    if cadre:
+        x0, y0, x1, y1 = _englobant(_boites(toile, set(correspondance.values())))
+        gauche, haut, droite, bas = MARGES_CADRE
+        ident_cadre = _identifiant_libre("cadre", toile["cadres"])
+        toile["cadres"][ident_cadre] = {
+            "position": [x0 - gauche, y0 - haut], "taille": [x1 - x0 + gauche + droite, y1 - y0 + haut + bas],
+            "titre": _titre_libre(titre, [c["titre"] for c in toile["cadres"].values()])}
+    return valider(toile, strict=strict)[0], correspondance, ident_cadre
+
+
+def branche_depuis_selection(toile, noeuds, notes=(), image=None):
+    """
+    Branche faite des nœuds `noeuds` de `toile` (et des notes `notes`), avec
+    leurs réglages et les flèches entre eux. Les nœuds Image de l'image
+    `image` (celle de la toile) n'en font pas partie : les flèches qui en
+    partent, comme toutes celles venues de l'extérieur, deviennent l'entrée
+    de la branche, et doivent donc toutes venir d'une même sortie.
+    """
+    toile = valider(toile, strict=False)[0]
+    choisis = [i for i in dict.fromkeys(noeuds) if i in toile["noeuds"]
+               and not est_image_principale(toile, i, image)]
+    if not choisis:
+        raise ValueError("sélectionne au moins un nœud (autre que l'image de la toile)")
+    garde, sources, entree, propres = set(choisis), set(), [], {}
+    for ident in choisis:
+        noeud = copy.deepcopy(toile["noeuds"][ident])
+        for port, liens in list(noeud["entrees"].items()):
+            internes = [l for l in liens if l["noeud"] in garde]
+            for l in liens:
+                if l["noeud"] not in garde:
+                    sources.add((l["noeud"], l["port"]))
+                    entree.append({"noeud": ident, "port": port})
+            if internes:
+                noeud["entrees"][port] = internes
+            else:
+                del noeud["entrees"][port]
+        propres[ident] = noeud
+    if len(sources) > 1:
+        noms = ", ".join(f"{n} ({p})" for n, p in sorted(sources))
+        raise ValueError(f"les nœuds choisis reçoivent des données de plusieurs sorties extérieures ({noms}) : "
+                         "une branche n'a qu'une entrée, ajoute ces nœuds à la sélection")
+    notes_gardees = {i: toile["notes"][i] for i in notes if i in toile["notes"]}
+    return valider_branche({"noeuds": propres, "notes": notes_gardees, "entree": entree})[0]
+
+
+def branche_depuis_ancien_modele(toile):
+    """Modèle enregistré avant les branches (une toile entière) : son premier
+    nœud Image devient l'entrée de la branche."""
+    toile = valider(toile, strict=False)[0]
+    image = next((i for i, n in toile["noeuds"].items() if n["type"] == "image"), None)
+    return branche_depuis_selection(toile, [i for i in toile["noeuds"] if i != image], toile["notes"])
+
+
 def modeles():
-    """[{nom, titre, description}] des modèles disponibles."""
+    """[{nom, titre, description}] des modèles intégrés."""
     liste = []
     for chemin in sorted(DOSSIER_MODELES.glob("*.json")):
         donnees = json.loads(chemin.read_text(encoding="utf-8"))
@@ -216,51 +448,25 @@ def modeles():
     return liste
 
 
-def modele_depuis_toile(toile):
-    """Toile prête à servir de modèle : ses nœuds, flèches, notes et cadres,
-    sans nom ni l'image de ses nœuds Image (celle de chaque nouvelle toile)."""
-    toile = valider(toile, strict=False)[0]
-    modele = {"format": FORMAT, "revision": 0, "nom": "", "noeuds": toile["noeuds"],
-              "notes": toile["notes"], "cadres": toile["cadres"]}
-    for noeud in modele["noeuds"].values():
-        if noeud["type"] == "image":
-            noeud["reglages"].pop("image", None)
-    return valider(modele, strict=False)[0]
-
-
-def toile_depuis_modele(modele, image="", nom_toile=""):
-    """Nouvelle toile d'après un modèle enregistré (`modele_depuis_toile`) :
-    `image` (identifiant dans la bibliothèque) va dans chaque nœud Image."""
-    toile = copy.deepcopy(modele)
-    toile.update(revision=0, nom=nom_toile)
-    toile.pop("cree", None)
-    for noeud in toile["noeuds"].values():
-        if noeud["type"] == "image" and image:
-            noeud["reglages"]["image"] = image
-    # un modèle ancien peut avoir des réglages retirés depuis : ils sont ignorés
-    return valider(toile, strict=False)[0]
+def branche_integree(nom):
+    """(titre, branche) du modèle intégré `nom`."""
+    if not MOTIF_ID.match(nom) or not (DOSSIER_MODELES / f"{nom}.json").is_file():
+        raise ValueError(f"modèle inconnu : {nom}")
+    modele = json.loads((DOSSIER_MODELES / f"{nom}.json").read_text(encoding="utf-8"))
+    return modele.get("titre", nom), {k: modele.get(k) for k in ("noeuds", "notes", "entree")}
 
 
 def instancier_modele(nom, image="", nom_toile="", reglages=None):
     """
-    Nouvelle toile à partir du modèle `nom`. `image` (identifiant dans la
-    bibliothèque) est placé dans chaque nœud Image ; `reglages`
-    ({nœud: {clé: valeur}}) remplace des réglages du modèle.
+    Nouvelle toile de l'image `image` (identifiant dans la bibliothèque) avec
+    une branche du modèle intégré `nom`. `reglages` ({nœud: {clé: valeur}})
+    remplace des réglages du modèle ; les nœuds gardent les identifiants du
+    modèle (et le nœud Image s'appelle `image`).
     """
-    if not MOTIF_ID.match(nom) or not (DOSSIER_MODELES / f"{nom}.json").is_file():
-        raise ValueError(f"modèle inconnu : {nom}")
-    modele = json.loads((DOSSIER_MODELES / f"{nom}.json").read_text(encoding="utf-8"))
+    titre, branche = branche_integree(nom)
     toile = nouvelle_toile(nom_toile)
-    toile["noeuds"] = copy.deepcopy(modele["noeuds"])
-    toile["notes"] = copy.deepcopy(modele.get("notes", {}))
-    toile["cadres"] = copy.deepcopy(modele.get("cadres", {}))
-    for noeud in toile["noeuds"].values():
-        noeud.setdefault("reglages", {})
-        noeud.setdefault("entrees", {})
-        if noeud["type"] == "image" and image:
-            noeud["reglages"]["image"] = image
-    for ident, valeurs in (reglages or {}).items():
-        if ident not in toile["noeuds"]:
-            raise ValueError(f"modèle {nom} : nœud inconnu {ident}")
-        toile["noeuds"][ident]["reglages"].update(valeurs)
-    return valider(toile)[0]
+    toile["noeuds"][NOEUD_IMAGE] = {"type": "image", "position": [0, 0], "reglages": {"image": image}}
+    reglages = dict(reglages or {})
+    toile["noeuds"][NOEUD_IMAGE]["reglages"].update(reglages.pop(NOEUD_IMAGE, {}))
+    toile = valider(toile)[0]
+    return ajouter_branche(toile, branche, NOEUD_IMAGE, titre, reglages)[0]

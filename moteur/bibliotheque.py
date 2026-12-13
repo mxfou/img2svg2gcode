@@ -14,6 +14,7 @@ l'ordre chronologique, sans base de données.
 import hashlib
 import io
 import json
+import os
 import re
 import secrets
 import time
@@ -47,7 +48,9 @@ class Bibliotheque:
     # --- écriture ----------------------------------------------------------
     def ajouter(self, donnees, meta=None):
         """Enregistre une image et sa fiche ; retourne la fiche. `ValueError`
-        si ce n'est pas une image lisible ou si elle est trop grande."""
+        si ce n'est pas une image lisible ou si elle est trop grande. Une
+        image déjà présente (mêmes octets) n'est pas ajoutée une seconde fois :
+        sa fiche est retournée, avec `"deja": True`."""
         meta = dict(meta or {})
         try:
             with Image.open(io.BytesIO(donnees)) as img:
@@ -65,15 +68,33 @@ class Bibliotheque:
             raise
         except Exception:
             raise ValueError("fichier illisible : ce n'est pas une image reconnue") from None
+        empreinte = hashlib.sha256(donnees).hexdigest()
+        existante = self.chercher(empreinte)
+        if existante is not None:
+            return {**existante, "deja": True}
         ident = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + secrets.token_hex(3)
         (self.racine / "img" / f"{ident}.{ext}").write_bytes(donnees)
         self._vignette(ident, donnees)
         fiche = {**meta, "id": ident, "cree": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                  "ext": ext, "octets": len(donnees), "largeur": largeur, "hauteur": hauteur,
-                 "empreinte": hashlib.sha256(donnees).hexdigest()}
-        (self.racine / "meta" / f"{ident}.json").write_text(
-            json.dumps(fiche, ensure_ascii=False, indent=1), encoding="utf-8")
+                 "empreinte": empreinte}
+        self._ecrire_fiche(fiche)
         return fiche
+
+    def _ecrire_fiche(self, fiche):
+        chemin = self.racine / "meta" / f"{fiche['id']}.json"
+        temporaire = chemin.with_name(f".{fiche['id']}-{secrets.token_hex(4)}.json")
+        temporaire.write_text(json.dumps(fiche, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(temporaire, chemin)
+
+    def renommer(self, ident, nom):
+        """Change le nom de l'image (celui de sa toile)."""
+        fiche = self.fiche(ident)
+        if fiche is None:
+            raise KeyError(ident)
+        nom = " ".join(str(nom).split())[:120]
+        if nom and nom != fiche.get("nom"):
+            self._ecrire_fiche({**fiche, "nom": nom})
 
     def ajouter_fichier(self, chemin, meta=None):
         chemin = Path(chemin)
@@ -107,6 +128,16 @@ class Bibliotheque:
             return json.loads((self.racine / "meta" / f"{ident}.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
+
+    def chercher(self, empreinte):
+        """Fiche de l'image dont le fichier a cette empreinte sha256, ou None."""
+        for chemin in (self.racine / "meta").glob("*.json"):
+            if not RE_ID.match(chemin.stem):
+                continue
+            fiche = self.fiche(chemin.stem)
+            if fiche and fiche.get("empreinte") == empreinte:
+                return fiche
+        return None
 
     def chemin_image(self, ident):
         """(chemin, type MIME) de l'image, ou None."""

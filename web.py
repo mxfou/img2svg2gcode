@@ -70,7 +70,7 @@ from starlette.staticfiles import StaticFiles
 import img_process as ip
 from moteur import execution, ordonnanceur, registre, traceur
 from moteur import toile as mt
-from moteur.donnees import ConflitRevision, Donnees, ModeleExistant
+from moteur.donnees import TOILE_GENERATION, ConflitRevision, Donnees, ModeleExistant
 from moteur.lanceur import Lanceur, LanceurIndisponible
 from moteur.machines import ErreurMachine, Machines, machine_preferee
 from moteur.resultats import Resultats
@@ -543,8 +543,8 @@ class Calculs:
     def marquer_interrompus(self):
         """Au démarrage : les calculs qui tournaient quand le serveur s'est
         arrêté ne reprendront pas."""
-        for ident in self.donnees.lister():
-            etat = self.lire(ident)
+        for ident in [*self.donnees.lister(), TOILE_GENERATION]:
+            etat = self.lire(ident) if self.donnees.existe(ident) else None
             if etat and etat["etat"] in ETATS_ACTIFS:
                 etat.update(etat="interrompu", fin=_maintenant())
                 self.ecrire(ident, etat)
@@ -620,34 +620,30 @@ async def _corps_json(request, taille_max=64 * 1024):
     return donnees
 
 
-def _apercu(donnees, ident, toile):
-    """URL d'une vignette de la toile : la dernière superposition rendue,
-    sinon l'image du premier nœud Image."""
-    resultats = Resultats(donnees.dossier_toile(ident))
-    for noeud, contenu in toile["noeuds"].items():
-        if contenu["type"] == "rendu":
-            dernier = resultats.dernier(noeud)
-            if dernier and dernier["sorties"].get("apercu"):
-                fichier = dernier["sorties"]["apercu"][0]["fichier"]
-                return f"/api/toiles/{ident}/miniatures/{noeud}/{dernier['empreinte']}/{fichier}"
-    for contenu in toile["noeuds"].values():
-        if contenu["type"] == "image" and contenu["reglages"].get("image"):
-            return f"/api/bibliotheque/{contenu['reglages']['image']}/vignette"
-    return None
+def _image_de_la_toile(toile):
+    """Image de départ de la toile (celle de son nœud `image`, sinon du
+    premier nœud Image qui en a une), ou None."""
+    principal = toile["noeuds"].get(mt.NOEUD_IMAGE)
+    noeuds = ([principal] if principal and principal["type"] == "image" else []) + list(toile["noeuds"].values())
+    return next((n["reglages"]["image"] for n in noeuds if n["type"] == "image" and n["reglages"].get("image")), None)
 
 
 def resume_toile(donnees, calculs, ident):
+    """Résumé pour l'accueil ; la vignette est toujours celle de l'image de départ."""
     toile = donnees.lire(ident)
     dossier = donnees.dossier_toile(ident)
+    image = _image_de_la_toile(toile)
     return {"id": ident, "nom": toile["nom"], "cree": toile.get("cree"), "revision": toile["revision"],
             "modifie": time.strftime("%Y-%m-%dT%H:%M:%S",
                                      time.localtime((dossier / "toile.json").stat().st_mtime)),
-            "noeuds": len(toile["noeuds"]), "execution": calculs.lire(ident),
-            "apercu": _apercu(donnees, ident, toile)}
+            "noeuds": len(toile["noeuds"]), "branches": len(toile["cadres"]), "image": image,
+            "execution": calculs.lire(ident),
+            "apercu": f"/api/bibliotheque/{image}/vignette" if image else None}
 
 
 def images_utilisees(donnees):
-    """{identifiant d'image : [noms des toiles qui l'utilisent]}."""
+    """{identifiant d'image : [noms des autres toiles qui l'utilisent]} (sa
+    propre toile n'y est pas : elle part avec l'image)."""
     utilisees = {}
     for ident in donnees.lister():
         try:
@@ -656,7 +652,7 @@ def images_utilisees(donnees):
             continue
         for contenu in toile["noeuds"].values():
             image = contenu["reglages"].get("image") if contenu["type"] == "image" else None
-            if image:
+            if image and image != ident:
                 utilisees.setdefault(image, []).append(toile["nom"] or ident)
     return utilisees
 
@@ -727,7 +723,8 @@ async def route_bibliotheque_ajouter(request):
                                         {"nom": nom, "origine": "envoi"})
     except ValueError as e:
         raise HTTPException(413 if "trop grande" in str(e) else 400, str(e)) from None
-    return JSONResponse(fiche, status_code=201)
+    # une image déjà dans la bibliothèque : sa fiche, avec "deja"
+    return JSONResponse(fiche, status_code=200 if fiche.get("deja") else 201)
 
 
 def _fichier_bibliotheque(request, vignette):
@@ -748,15 +745,52 @@ async def route_bibliotheque_vignette(request):
 
 
 async def route_bibliotheque_supprimer(request):
-    donnees = request.app.state.donnees
+    """L'image et sa toile (résultats compris) ; refusé si une autre toile
+    s'en sert ou si un calcul tourne sur la sienne."""
+    donnees, calculs = request.app.state.donnees, request.app.state.calculs
     image = request.path_params["image"]
     if donnees.bibliotheque.fiche(image) is None:
         raise HTTPException(404, "image inconnue")
     utilisees = await run_in_threadpool(images_utilisees, donnees)
     if image in utilisees:
         raise HTTPException(409, f"image utilisée par : {', '.join(utilisees[image])}")
+    if donnees.existe(image):
+        if calculs.actif(image):
+            raise HTTPException(409, "annuler d'abord le calcul en cours sur sa toile")
+        await run_in_threadpool(donnees.supprimer, image)
     await run_in_threadpool(donnees.bibliotheque.supprimer, image)
     return Response(status_code=204)
+
+
+async def route_image_toile(request):
+    """Toile de l'image (créée au besoin, avec son seul nœud Image) : {"id"}."""
+    donnees = request.app.state.donnees
+    image = request.path_params["image"]
+    existait = donnees.existe(image)
+    try:
+        ident = await run_in_threadpool(donnees.toile_de_l_image, image)
+    except KeyError:
+        raise HTTPException(404, "image inconnue") from None
+    return JSONResponse({"id": ident}, status_code=200 if existait else 201)
+
+
+async def route_generation(request):
+    """Toile cachée de « Créer une image avec Venice » (un nœud Générer),
+    créée au besoin : {"id"}."""
+    donnees = request.app.state.donnees
+
+    def preparer():
+        toile = donnees.lire(TOILE_GENERATION) if donnees.existe(TOILE_GENERATION) else None
+        if toile and toile["noeuds"].get("generer", {}).get("type") == "venice_generer":
+            return
+        neuve = {"format": mt.FORMAT, "nom": "Créer une image avec Venice",
+                 "noeuds": {"generer": {"type": "venice_generer", "position": [0, 0]}}}
+        if toile is None:
+            donnees.creer(neuve, TOILE_GENERATION)
+        else:
+            donnees.enregistrer(TOILE_GENERATION, neuve)
+    await run_in_threadpool(preparer)
+    return JSONResponse({"id": TOILE_GENERATION})
 
 
 # ---------------------------------------------------------------------------
@@ -781,33 +815,45 @@ async def route_toiles(request):
 
 
 async def route_toile_creer(request):
-    """{"modele": "cmjn", "image": id, "nom": "…"} : à partir d'un modèle ;
-    {"modele_perso": id, "image": id, "nom": "…"} : d'un modèle enregistré ;
-    {"toile": {...}} : copie d'une toile (sans ses résultats)."""
+    """{"toile": {...}, "nom": "…"} : toile libre, qui n'appartient à aucune
+    image (essais, outils). La page ouvre la toile d'une image par
+    POST /api/images/{image}/toile."""
     donnees = request.app.state.donnees
     corps = await _corps_json(request, TAILLE_MAX_TOILE)
     try:
-        if "toile" in corps:
-            nouvelle = mt.valider(corps["toile"])[0]
-            if isinstance(corps.get("nom"), str):
-                nouvelle["nom"] = corps["nom"][:120]
-        else:
-            image = corps.get("image") or ""
-            fiche = donnees.bibliotheque.fiche(image) if image else {}
-            if fiche is None:
-                raise ValueError("image inconnue dans la bibliothèque")
-            nom = str(corps.get("nom") or fiche.get("nom") or "")[:120]
-            if "modele_perso" in corps:
-                try:
-                    nouvelle = await run_in_threadpool(donnees.toile_depuis_modele, corps["modele_perso"], image, nom)
-                except KeyError:
-                    raise HTTPException(404, "modèle inconnu") from None
-            else:
-                nouvelle = mt.instancier_modele(str(corps.get("modele") or ""), image, nom)
+        nouvelle = mt.valider(corps.get("toile"))[0]
+        if isinstance(corps.get("nom"), str):
+            nouvelle["nom"] = corps["nom"][:120]
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
     ident = await run_in_threadpool(donnees.creer, nouvelle)
     return JSONResponse({"id": ident}, status_code=201)
+
+
+async def route_branche(request):
+    """{"modele": "cmjn" | "perso:<id>", "point": nœud | null, "toile": {...}}
+    → {"toile", "noeuds", "cadre"} : la toile (celle de la page, sinon
+    l'enregistrée) avec une branche du modèle de plus, branchée sur `point`
+    (par défaut l'image). Rien n'est enregistré : la page reprend la toile."""
+    donnees = request.app.state.donnees
+    ident = _ident(request)
+    corps = await _corps_json(request, TAILLE_MAX_TOILE)
+    modele = str(corps.get("modele") or "")
+    try:
+        if modele.startswith("perso:"):
+            try:
+                titre, branche = await run_in_threadpool(donnees.branche_du_modele, modele.removeprefix("perso:"))
+            except KeyError:
+                raise HTTPException(404, "modèle inconnu") from None
+        else:
+            titre, branche = mt.branche_integree(modele)
+        toile = corps.get("toile")
+        toile = mt.valider(toile if toile is not None else donnees.lire(ident), strict=False)[0]
+        toile, correspondance, cadre = mt.ajouter_branche(toile, branche, corps.get("point") or mt.NOEUD_IMAGE,
+                                                          titre, strict=False)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return JSONResponse({"toile": toile, "noeuds": list(correspondance.values()), "cadre": cadre})
 
 
 async def route_toile(request):
@@ -848,12 +894,20 @@ async def route_modeles(request):
 
 
 async def route_modele_enregistrer(request):
-    """{"toile": {...}, "titre": "…", "remplacer": false} : 201 {"id"} ; 409
-    {"erreur", "id"} si un modèle porte déjà ce nom et `remplacer` est faux."""
+    """{"toile": {...}, "noeuds": [...], "notes": [...], "titre": "…",
+    "remplacer": false} : les nœuds choisis (sans l'image de la toile)
+    deviennent un modèle de branche. 201 {"id"} ; 409 {"erreur", "id"} si un
+    modèle porte déjà ce nom et `remplacer` est faux."""
     donnees = request.app.state.donnees
     corps = await _corps_json(request, TAILLE_MAX_TOILE)
+    noeuds, notes = corps.get("noeuds"), corps.get("notes") or []
+    if (not isinstance(noeuds, list) or not isinstance(notes, list)
+            or not all(isinstance(i, str) for i in [*noeuds, *notes])):
+        raise HTTPException(400, "noeuds : liste d'identifiants attendue")
     try:
-        ident = await run_in_threadpool(donnees.enregistrer_modele, corps.get("toile"), corps.get("titre"),
+        toile = mt.valider(corps.get("toile"), strict=False)[0]
+        branche = mt.branche_depuis_selection(toile, noeuds, notes, image=_image_de_la_toile(toile))
+        ident = await run_in_threadpool(donnees.enregistrer_modele, branche, corps.get("titre"),
                                         corps.get("remplacer") is True)
     except ModeleExistant as e:
         return JSONResponse({"erreur": str(e), "id": e.ident}, status_code=409)
@@ -1163,7 +1217,8 @@ ENV_TRACEUR = "IMG2SVG2GCODE_TRACEUR"  # adresse de la page du traceur n°5 (htt
 async def _gcode_du_noeud(request, noeud):
     """(toile, [(calque, nom exporté, texte exporté)]) des G-code du résultat
     à jour (ou le plus récent) du nœud `noeud` : noms
-    <dessin>_<couleur>_<vitesse>.gcode et source (la toile) dans l'en-tête."""
+    <dessin>_<branche>_<couleur>_<vitesse>.gcode (branche : le cadre du nœud,
+    voir `branche_du_gcode`) et source (la toile) dans l'en-tête."""
     donnees = request.app.state.donnees
     ident = _ident(request)
     toile = donnees.lire(ident)
@@ -1175,6 +1230,7 @@ async def _gcode_du_noeud(request, noeud):
     if not gcodes:
         raise HTTPException(404, "aucun G-code pour ce nœud")
     dessin = toile["nom"] or ident
+    branche = mt.branche_du_gcode(toile, noeud)
 
     def lire():
         fichiers, noms = [], set()
@@ -1185,9 +1241,10 @@ async def _gcode_du_noeud(request, noeud):
                 continue
             encre_ = calque.get("meta", {}).get("encre") or {}
             vitesse = calque.get("meta", {}).get("traceur", {}).get("vitesse", 0)
-            nom = traceur.nom_export(dessin, encre_.get("hex"), vitesse, encre_.get("nom") or calque["nom"])
+            nom = traceur.nom_export(dessin, encre_.get("hex"), vitesse, encre_.get("nom") or calque["nom"], branche)
             if nom in noms:  # deux encres de même couleur
-                nom = traceur.nom_export(f"{dessin}_{calque['nom']}", encre_.get("hex"), vitesse)
+                nom = traceur.nom_export(dessin, encre_.get("hex"), vitesse,
+                                         branche=f"{branche}_{calque['nom']}" if branche else calque["nom"])
             noms.add(nom)
             fichiers.append((calque["nom"], nom, traceur.exporter(texte, dessin)))
         return fichiers
@@ -1318,11 +1375,14 @@ def creer_app(dossier_donnees=None, local=False, hotes=None, venice=None):
         Route("/api/bibliotheque/{image:str}", route_bibliotheque_supprimer, methods=["DELETE"]),
         Route("/api/bibliotheque/{image:str}/image", route_bibliotheque_image),
         Route("/api/bibliotheque/{image:str}/vignette", route_bibliotheque_vignette),
+        Route("/api/images/{image:str}/toile", route_image_toile, methods=["POST"]),
+        Route("/api/generation", route_generation, methods=["POST"]),
         Route("/api/toiles", route_toiles, methods=["GET"]),
         Route("/api/toiles", route_toile_creer, methods=["POST"]),
         Route(f"/api/toiles/{t}", route_toile, methods=["GET"]),
         Route(f"/api/toiles/{t}", route_toile_enregistrer, methods=["PUT"]),
         Route(f"/api/toiles/{t}", route_toile_supprimer, methods=["DELETE"]),
+        Route(f"/api/toiles/{t}/branche", route_branche, methods=["POST"]),
         Route("/api/modeles", route_modeles, methods=["GET"]),
         Route("/api/modeles", route_modele_enregistrer, methods=["POST"]),
         Route("/api/modeles/{modele:str}", route_modele_renommer, methods=["PUT"]),

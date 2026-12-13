@@ -17,6 +17,7 @@ def _travail(racine, ident, etat, dossiers=None):
     dossier.mkdir(parents=True)
     img = np.full((30, 40, 3), 255, dtype=np.uint8)
     img[:, :20] = (200, 30, 30)
+    img[0, 0] = (int(ident[-6:], 16) % 256, 0, 0)  # une image par travail (pas de doublon dans la bibliothèque)
     Image.fromarray(img).save(dossier / "entree.png")
     (dossier / "etat.json").write_text(json.dumps({"id": ident, "nom": f"{ident}.jpg", "cree": "2026-10-02T11:20:57",
                                                    **etat}))

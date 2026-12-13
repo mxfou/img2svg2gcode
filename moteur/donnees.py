@@ -1,10 +1,16 @@
 """Dossier des données : les toiles, la bibliothèque d'images et les modèles
-enregistrés depuis une toile.
+enregistrés depuis une sélection de nœuds.
 
     <données>/bibliotheque/        images communes (voir bibliotheque.py)
     <données>/toiles/<id>/toile.json
     <données>/toiles/<id>/resultats/...
-    <données>/modeles/<id>.json    {"titre", "cree", "modifie", "toile"}
+    <données>/modeles/<id>.json    {"titre", "cree", "modifie", "branche"}
+
+Une image de la bibliothèque a au plus une toile, de même identifiant : son
+nœud `image` est l'image de départ, qu'on ne peut ni retirer ni changer, et
+le nom de la toile est celui de l'image. La toile `generation` (cachée) sert
+à créer des images avec Venice depuis l'accueil. Les modèles enregistrés
+avant les branches (`"toile"` : une toile entière) sont lus comme une branche.
 
 Par défaut `~/.local/share/img2svg2gcode`, hors du clone du dépôt : un
 `git clean` ou un nouveau clone ne peut pas effacer des images payées. La
@@ -12,6 +18,7 @@ variable d'environnement `IMG2SVG2GCODE_DONNEES` ou l'option `--donnees`
 le remplacent.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -24,7 +31,9 @@ from moteur import toile as mt
 from moteur.bibliotheque import Bibliotheque
 from moteur.execution import Environnement
 
-MOTIF_ID_TOILE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
+MOTIF_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
+TOILE_GENERATION = "generation"
+MOTIF_ID_TOILE = re.compile(rf"^(\d{{8}}-\d{{6}}-[0-9a-f]{{6}}|{TOILE_GENERATION})$")
 TITRE_MODELE_MAX = 80
 
 
@@ -97,14 +106,42 @@ class Donnees:
         temporaire.write_text(json.dumps(toile, ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(temporaire, dossier / "toile.json")
 
-    def creer(self, toile):
-        """Enregistre une nouvelle toile ; retourne son identifiant."""
+    def creer(self, toile, ident=None):
+        """Enregistre une nouvelle toile (sous `ident`, sinon un identifiant
+        neuf) ; retourne son identifiant. `FileExistsError` si elle existe."""
         toile = mt.valider(toile)[0]
         toile["revision"] = 1
         toile.setdefault("cree", time.strftime("%Y-%m-%dT%H:%M:%S"))
-        ident = time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
+        ident = ident or time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
+        if self.existe(ident):
+            raise FileExistsError(ident)
         self._ecrire(ident, toile)
         return ident
+
+    def toile_de_l_image(self, image):
+        """Identifiant de la toile de l'image `image`, créée au besoin (son seul
+        nœud Image). `KeyError` si l'image n'est pas dans la bibliothèque."""
+        fiche = self.bibliotheque.fiche(image)
+        if fiche is None:
+            raise KeyError(image)
+        if not self.existe(image):
+            with contextlib.suppress(FileExistsError):  # créée entre-temps
+                self.creer(mt.toile_d_image(image, fiche.get("nom") or ""), image)
+        return image
+
+    def _image_principale(self, ident, toile):
+        """Toile d'une image : son nœud Image doit rester, sur cette image, et
+        son nom est celui de l'image (le renommer renomme l'image)."""
+        fiche = self.bibliotheque.fiche(ident)
+        if fiche is None:
+            return toile
+        if not mt.est_image_principale(toile, mt.NOEUD_IMAGE, ident):
+            raise ValueError("le nœud Image de la toile (son image de départ) ne peut être ni retiré ni changé")
+        nom = toile["nom"].strip()
+        if nom and nom != fiche.get("nom"):
+            self.bibliotheque.renommer(ident, nom)
+        toile["nom"] = nom or fiche.get("nom") or ""
+        return toile
 
     def enregistrer(self, ident, toile, revision_attendue=None):
         """Remplace la toile si sa révision est toujours `revision_attendue`
@@ -112,7 +149,7 @@ class Donnees:
         actuelle = self.lire(ident)
         if revision_attendue is not None and revision_attendue != actuelle["revision"]:
             raise ConflitRevision(actuelle["revision"])
-        toile = mt.valider(toile)[0]
+        toile = self._image_principale(ident, mt.valider(toile)[0])
         toile["revision"] = actuelle["revision"] + 1
         if "cree" in actuelle:
             toile["cree"] = actuelle["cree"]
@@ -123,13 +160,14 @@ class Donnees:
         shutil.rmtree(self.dossier_toile(ident), ignore_errors=True)
 
     def lister(self):
-        """Identifiants des toiles, de la plus récente à la plus ancienne."""
+        """Identifiants des toiles (sauf `generation`), de la plus récente à la
+        plus ancienne."""
         return sorted((d.name for d in self.toiles.iterdir()
-                       if MOTIF_ID_TOILE.match(d.name) and (d / "toile.json").is_file()), reverse=True)
+                       if MOTIF_ID.match(d.name) and (d / "toile.json").is_file()), reverse=True)
 
-    # --- modèles enregistrés depuis une toile -------------------------------------
+    # --- modèles enregistrés depuis une sélection ----------------------------------
     def _chemin_modele(self, ident):
-        if not isinstance(ident, str) or not MOTIF_ID_TOILE.match(ident):
+        if not isinstance(ident, str) or not MOTIF_ID.match(ident):
             raise KeyError(ident)
         return self.modeles / f"{ident}.json"
 
@@ -139,18 +177,26 @@ class Donnees:
             raise KeyError(ident)
         return json.loads(chemin.read_text(encoding="utf-8"))
 
+    def branche_du_modele(self, ident):
+        """(titre, branche) d'un modèle enregistré (ancien format compris)."""
+        modele = self.lire_modele(ident)
+        if "branche" in modele:
+            return modele["titre"], modele["branche"]
+        return modele["titre"], mt.branche_depuis_ancien_modele(modele.get("toile") or {})
+
     def lister_modeles(self):
         """[{id, titre, noeuds, cree, modifie}], par ordre alphabétique."""
         liste = []
         for chemin in self.modeles.glob("*.json"):
-            if not MOTIF_ID_TOILE.match(chemin.stem):
+            if not MOTIF_ID.match(chemin.stem):
                 continue
             try:
                 modele = json.loads(chemin.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
+            contenu = modele.get("branche") or modele.get("toile") or {}
             liste.append({"id": chemin.stem, "titre": modele.get("titre") or chemin.stem,
-                          "noeuds": len(modele.get("toile", {}).get("noeuds", {})),
+                          "noeuds": len(contenu.get("noeuds", {})),
                           "cree": modele.get("cree"), "modifie": modele.get("modifie")})
         return sorted(liste, key=lambda m: m["titre"].casefold())
 
@@ -158,11 +204,11 @@ class Donnees:
         return next((m for m in self.lister_modeles()
                      if m["titre"].casefold() == titre.casefold() and m["id"] != sauf), None)
 
-    def enregistrer_modele(self, toile, titre, remplacer=False):
-        """Enregistre `toile` comme modèle ; retourne son identifiant. Un
+    def enregistrer_modele(self, branche, titre, remplacer=False):
+        """Enregistre `branche` comme modèle ; retourne son identifiant. Un
         modèle du même nom est remplacé si `remplacer`, sinon `ModeleExistant`."""
         titre = _titre_modele(titre)
-        contenu = mt.modele_depuis_toile(toile)
+        contenu = mt.valider_branche(branche)[0]
         existant = self._homonyme(titre)
         if existant and not remplacer:
             raise ModeleExistant(existant["id"], existant["titre"])
@@ -170,7 +216,7 @@ class Donnees:
         ident = existant["id"] if existant else time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
         _ecrire_json(self._chemin_modele(ident), {
             "titre": titre, "cree": (existant or {}).get("cree") or maintenant, "modifie": maintenant,
-            "toile": contenu})
+            "branche": contenu})
         return ident
 
     def renommer_modele(self, ident, titre):
@@ -184,6 +230,3 @@ class Donnees:
 
     def supprimer_modele(self, ident):
         self._chemin_modele(ident).unlink(missing_ok=True)
-
-    def toile_depuis_modele(self, ident, image="", nom_toile=""):
-        return mt.toile_depuis_modele(self.lire_modele(ident)["toile"], image, nom_toile)

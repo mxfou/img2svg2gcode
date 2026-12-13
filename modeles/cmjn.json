@@ -2,27 +2,12 @@
  "titre": "CMJN",
  "description": "Quatre encres superposées (cyan, magenta, jaune, noir), comme en imprimerie : les teintes naissent de leur mélange.",
  "noeuds": {
-  "image": {
-   "type": "image",
-   "position": [
-    0,
-    0
-   ]
-  },
   "cmjn": {
    "type": "cmjn",
    "position": [
     260,
     0
-   ],
-   "entrees": {
-    "image": [
-     {
-      "noeud": "image",
-      "port": "image"
-     }
-    ]
-   }
+   ]
   },
   "niveaux": {
    "type": "niveaux",
@@ -125,5 +110,11 @@
     ]
    }
   }
- }
+ },
+ "entree": [
+  {
+   "noeud": "cmjn",
+   "port": "image"
+  }
+ ]
 }

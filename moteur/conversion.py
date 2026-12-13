@@ -136,17 +136,26 @@ def convertir(dossier_travaux, donnees, a_blanc=False, refaire=False, journal=pr
                 continue
             fiche = donnees.bibliotheque.ajouter_fichier(
                 dossier / "entree.png", {"nom": entree["nom"] or "entree.png", "origine": f"travail {dossier.name}"})
-            toile = mt.instancier_modele(modele, fiche["id"], entree["nom"][:120], reglages)
-            if isinstance(etat.get("cree"), str):
-                toile["cree"] = etat["cree"]
-            ident = donnees.creer(toile)
+            ident = fiche["id"]
+            if donnees.existe(ident):  # même image qu'un autre travail : une branche de plus sur sa toile
+                titre, branche = mt.branche_integree(modele)
+                reglages_branche = {n: r for n, r in reglages.items() if n != mt.NOEUD_IMAGE}
+                toile = mt.ajouter_branche(donnees.lire(ident), branche, mt.NOEUD_IMAGE,
+                                           entree["nom"][:60] or titre, reglages_branche)[0]
+                donnees.enregistrer(ident, toile)
+            else:
+                toile = mt.instancier_modele(modele, ident, entree["nom"][:120], reglages)
+                if isinstance(etat.get("cree"), str):
+                    toile["cree"] = etat["cree"]
+                donnees.creer(toile, ident)
             if anciens or (dossier / "parametres.json").is_file():
                 ancien = donnees.dossier_toile(ident) / "ancien"
-                ancien.mkdir()
+                ancien.mkdir(exist_ok=True)
+                prefixe = f"{dossier.name}_" if any(ancien.iterdir()) else ""
                 for f in anciens:
-                    shutil.copy2(f, ancien / f.name)
+                    shutil.copy2(f, ancien / f"{prefixe}{f.name}")
                 if (dossier / "parametres.json").is_file():
-                    shutil.copy2(dossier / "parametres.json", ancien / "parametres.json")
+                    shutil.copy2(dossier / "parametres.json", ancien / f"{prefixe}parametres.json")
             conversions[dossier.name] = ident
             fichier_conversions.write_text(json.dumps(conversions, indent=1) + "\n")
             entree["toile"] = ident

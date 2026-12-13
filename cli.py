@@ -47,10 +47,18 @@ def commande_creer(args):
             sys.exit(f"⚠️  réglage à donner sous la forme noeud.cle=valeur : {texte}")
         reglages.setdefault(noeud, {})[nom] = _valeur_reglage(valeur)
     try:
-        nouvelle = toile.instancier_modele(args.modele, fiche["id"], args.nom or fiche.get("nom", ""), reglages)
+        ident = donnees.toile_de_l_image(fiche["id"])
+        titre, branche = toile.branche_integree(args.modele)
+        image = reglages.pop(toile.NOEUD_IMAGE, {})
+        nouvelle = donnees.lire(ident)
+        nouvelle["noeuds"][toile.NOEUD_IMAGE]["reglages"].update(image)
+        if args.nom:
+            nouvelle["nom"] = args.nom
+        nouvelle = toile.ajouter_branche(nouvelle, branche, toile.NOEUD_IMAGE, titre, reglages)[0]
+        donnees.enregistrer(ident, nouvelle)
     except ValueError as e:
         sys.exit(f"⚠️  {e}")
-    print(donnees.creer(nouvelle))
+    print(ident)
 
 
 def commande_executer(args):
@@ -139,7 +147,7 @@ def commande_versions_noeuds(args):
 
 
 def ajouter_commandes_toile(sub):
-    p = sub.add_parser("creer", help="crée une toile à partir d'un modèle (cmjn, couleurs…) et d'une image")
+    p = sub.add_parser("creer", help="ajoute une branche d'un modèle (cmjn, couleurs…) à la toile d'une image")
     p.add_argument("--modele", "-m", required=True, help="modèle de toile (dossier modeles/)")
     p.add_argument("--entree", "-e", required=True, help="image ajoutée à la bibliothèque")
     p.add_argument("--nom", help="nom de la toile (par défaut : celui de l'image)")

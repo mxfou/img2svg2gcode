@@ -210,11 +210,15 @@ def exporter(texte, source):
     return f"{premiere}\n; source: {_sur_une_ligne(source)}\n{reste}"
 
 
-def nom_export(dessin, couleur, vitesse, nom_encre=""):
-    """`<dessin>_<couleur>_<vitesse>.gcode` : un nom simple, sans `/`, ne
+def nom_export(dessin, couleur, vitesse, nom_encre="", branche=""):
+    """`<dessin>_<branche>_<couleur>_<vitesse>.gcode` (sans branche :
+    `<dessin>_<couleur>_<vitesse>.gcode`) : un nom simple, sans `/`, ne
     commençant pas par un point. Sans couleur connue, le nom de l'encre."""
     dessin = re.sub(r"\.(png|jpe?g|webp|svg|gif|bmp|tiff?)$", "", " ".join(str(dessin or "").split()), flags=re.I)
-    dessin = re.sub(r"[\x00-\x1f/\\:]+", "-", dessin).lstrip(". ")[:80] or "dessin"
+    branche = " ".join(str(branche or "").split())
+    if branche:
+        dessin = f"{dessin}_{branche[:40]}"
+    dessin = re.sub(r"[\x00-\x1f/\\:]+", "-", dessin).lstrip(". ")[:120] or "dessin"
     teinte = (couleur or "").lstrip("#").lower() if re.fullmatch(r"#?[0-9a-fA-F]{6}", couleur or "") else ""
     teinte = teinte or re.sub(r"[^A-Za-z0-9_-]+", "-", nom_encre or "stylo")
     return f"{dessin}_{teinte}_{nombre(vitesse)}.gcode"

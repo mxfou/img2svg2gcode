@@ -2,27 +2,12 @@
  "titre": "Couleurs",
  "description": "L'image est découpée en aplats, un par stylo de la palette (trouvée automatiquement ou imposée) : chaque couleur est tracée telle quelle.",
  "noeuds": {
-  "image": {
-   "type": "image",
-   "position": [
-    0,
-    0
-   ]
-  },
   "separation": {
    "type": "separation_couleurs",
    "position": [
     260,
     0
-   ],
-   "entrees": {
-    "image": [
-     {
-      "noeud": "image",
-      "port": "image"
-     }
-    ]
-   }
+   ]
   },
   "normalisation": {
    "type": "normalisation_couleurs",
@@ -136,5 +121,11 @@
     ]
    }
   }
- }
+ },
+ "entree": [
+  {
+   "noeud": "separation",
+   "port": "image"
+  }
+ ]
 }

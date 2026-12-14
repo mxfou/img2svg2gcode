@@ -24,7 +24,7 @@ _USD = lambda x: {"usd": x, "diem": x}  # noqa: E731
 MODELES = {
     "image": [
         {"id": "pix", "model_spec": {
-            "name": "Pixel", "traits": ["default"], "pricing": {"generation": _USD(0.01)},
+            "name": "Pixel", "traits": ["default"], "privacy": "private", "pricing": {"generation": _USD(0.01)},
             "constraints": {"promptCharacterLimit": 50, "steps": {"default": 25}}}},
         {"id": "palier", "model_spec": {
             "name": "Palier", "pricing": {"resolutions": {"1K": _USD(0.07), "2K": _USD(0.1)}},
@@ -33,7 +33,7 @@ MODELES = {
     ],
     "inpaint": [
         {"id": "retouche", "model_spec": {
-            "name": "Retouche", "pricing": {"inpaint": _USD(0.04),
+            "name": "Retouche", "privacy": "anonymized", "pricing": {"inpaint": _USD(0.04),
                                             "inputImages": {"included": 1, "additional": _USD(0.01)}},
             "constraints": {"promptCharacterLimit": 1500, "aspectRatios": ["auto", "1:1"],
                             "combineImages": True, "maxInputImages": 3}}},
@@ -283,6 +283,8 @@ def test_confirmation_par_la_page_et_cle_jamais_transmise(client, faux, monkeypa
     ident = client.post("/api/toiles", json={"toile": {"format": 1, "nom": "essai", "noeuds": noeuds}}).json()["id"]
     venice = client.get("/api/venice").json()
     assert venice["disponible"] and venice["generation_defaut"] == "pix" and venice["prix_detourer"] == PRIX_DETOURER
+    confidentialite = {m["id"]: m["confidentialite"] for m in venice["generation"] + venice["edition"]}
+    assert confidentialite == {"pix": "private", "palier": "", "retouche": "anonymized"}
 
     reponse = client.post(f"/api/toiles/{ident}/executer", json={"noeud": None})
     assert reponse.status_code == 409

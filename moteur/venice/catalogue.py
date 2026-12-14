@@ -67,6 +67,10 @@ class Modele:
     max_images: int = 1
     images_incluses: int = 1
     prix_image_supp: float = 0.0
+    # « private » : calculé chez Venice, rien n'est gardé ; « anonymized » :
+    # transmis sans l'identité du compte à l'entreprise qui fait le modèle,
+    # qui suit ses propres règles de conservation ; "" si Venice ne dit rien.
+    confidentialite: str = ""
 
     def prix(self, *, resolution: str | None = None, qualite: str | None = None,
              images: int = 1) -> float:
@@ -98,6 +102,7 @@ class Modele:
             "max_images": self.max_images,
             "images_incluses": self.images_incluses,
             "prix_image_supp": self.prix_image_supp,
+            "confidentialite": self.confidentialite,
         }
 
 
@@ -151,6 +156,7 @@ def analyser(brut: dict, genre: str) -> Modele:
         max_images=max(1, max_images),
         images_incluses=int(entrees.get("included", 1)) if entrees else 1,
         prix_image_supp=_usd(entrees.get("additional")) or 0.0,
+        confidentialite=str(spec.get("privacy") or ""),
     )
 
 

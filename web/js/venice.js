@@ -79,6 +79,14 @@ function etiquettePrix(m) {
   return min === max ? dollars(min) : `${montant(min)} à ${dollars(max)}`;
 }
 
+// Confidentialité d'un modèle, d'après Venice : libellé court dans la liste,
+// explication sous le choix
+const CONFIDENTIALITE = {
+  private: ["🔒 privé", "Privé", "calculé par Venice, qui ne garde ni la consigne ni les images."],
+  anonymized: ["anonymisé", "Anonymisé", "Venice transmet la consigne et les images à l'entreprise qui fait "
+    + "ce modèle, sans dire de quel compte elles viennent ; cette entreprise peut les garder selon ses propres règles."],
+};
+
 function liste(libelle, valeur, options, changer, aide = "") {
   const select = el("select", { onchange: (e) => changer(e.target.value) },
     options.map(([v, texte]) => el("option", { value: v, selected: v === valeur }, texte)));
@@ -152,12 +160,19 @@ export function formulaireVenice(ed, id, type) {
     valeur(cle), (v) => changer({ [cle]: v }));
   // chaque modèle avec le prix d'une image (fourchette s'il dépend de la résolution ou de la qualité)
   const choixModele = (modeles, defaut, remise) => {
-    const avecPrix = (m) => [m.nom + (m.recommande ? " ★" : ""), etiquettePrix(m)].filter(Boolean).join(" · ");
+    const avecPrix = (m) => [m.nom + (m.recommande ? " ★" : ""), CONFIDENTIALITE[m.confidentialite]?.[0],
+      etiquettePrix(m)].filter(Boolean).join(" · ");
     const modeleDefaut = modeles.find((m) => m.id === defaut);
+    const choisi = modeles.find((m) => m.id === (valeur("modele") || defaut));
+    const [, titre, explication] = CONFIDENTIALITE[choisi?.confidentialite] || [];
+    const description = choisi?.description?.slice(0, 200);
     return liste("modèle (prix d'une image)", valeur("modele"),
       [["", `par défaut (${modeleDefaut ? avecPrix(modeleDefaut) : "aucun"})`],
         ...modeles.map((m) => [m.id, avecPrix(m)])], (v) => changer({ modele: v, ...remise }),
-      modeles.find((m) => m.id === (valeur("modele") || defaut))?.description?.slice(0, 200) || "");
+      explication || description
+        ? [...(explication ? [el("strong", {}, `${titre} : `), explication] : []),
+          explication && description ? " " : null, description]
+        : "");
   };
   // résolutions et qualités avec leur prix, l'autre réglage restant celui choisi
   const choixResolution = (m, images = 1) => liste("résolution", valeur("resolution") || m.resolution_defaut || m.resolutions[0],

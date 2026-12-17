@@ -23,7 +23,8 @@ RACINE = Path(__file__).resolve().parents[2]
 FICHIER_EMPREINTES = Path(__file__).with_name("empreintes.json")
 
 # Modèle et réglages de chaque cas ; en commun : image à sa taille d'origine,
-# 0,5 mm par pixel (dessin de 120 × 60 mm)
+# 0,5 mm par pixel (dessin de 120 × 60 mm), sans jonction des traits proches
+# (le parcours de l'ancien pipeline ; la jonction a ses propres tests)
 CAS = {
     "cmjn_defaut": ("cmjn", {}),
     "cmjn_3_niveaux": ("cmjn", {"niveaux": {"nombre": 3}}),
@@ -34,7 +35,7 @@ CAS = {
     "couleurs_x2": ("couleurs", {"separation": {"agrandissement": 2.0}}),
     "couleurs_sans_normalisation": ("couleurs", {"normalisation": {"amplitude": 0}}),
 }
-COMMUN = {"image": {"cote_max": 0}, "gcode": {"taille_mode": "mm_par_px", "taille_valeur": 0.5}}
+COMMUN = {"image": {"cote_max": 0}, "gcode": {"taille_mode": "mm_par_px", "taille_valeur": 0.5, "jonction": 0}}
 
 
 def image_test(chemin):

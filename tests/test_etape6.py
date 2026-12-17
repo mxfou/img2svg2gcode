@@ -96,3 +96,38 @@ def test_nettoyage_et_linearisation(tmp_path):
         assert any(math.dist(bout, p) < 1e-9 for p in extremites)
     assert len(segments) == 1 + int(courbe.length() // 2.0)
     assert meme.count(False) == 2  # une levée par tracé continu
+
+
+def test_jonction_des_traits_proches(tmp_path):
+    """Un trait qui commence à au plus `taille_jonction` mm de la fin du
+    précédent lui est relié par un pont droit, sans lever le stylo ; au-delà,
+    ou avec 0, le stylo se lève comme avant."""
+    from moteur import traceur
+
+    lignes = [svgpathtools.Line(10 + 10j, 20 + 10j),
+              svgpathtools.Line(20.3 + 10j, 30 + 10j),    # 0,3 mm après la fin du premier
+              svgpathtools.Line(30 + 11j, 40 + 11j),      # 1 mm après la fin du deuxième
+              svgpathtools.Line(100 + 50j, 110 + 50j),    # loin
+              svgpathtools.Line(110 + 50j, 115 + 60j)]    # bout à bout : déjà continu
+    entree, _ = _preparer_entree(tmp_path, lignes)
+    fichier = [str(entree / "image_black_0.svg")]
+
+    def tracer(jonction):
+        r = ip.optimiser_traces(fichier, 1.0, 0.0, 0.5, "black", jonction)
+        segs = [(s.start.real, s.start.imag, s.end.real, s.end.imag) for s in r["segments"]]
+        poses = sum(ligne.startswith("G1 Z") for ligne in traceur.commandes(segs, r["meme_point_final"], 3, -3, 3000))
+        return segs, r["meme_point_final"], poses
+
+    segs, meme, poses = tracer(0.0)
+    assert len(segs) == 5 and meme == [False, False, False, False, True] and poses == 4
+
+    segs, meme, poses = tracer(0.5)
+    assert meme == [False, True, True, False, False, True] and poses == 3
+    pont = segs[1]
+    assert math.dist(pont[:2], (20, 10)) < 1e-9 and math.dist(pont[2:], (20.3, 10)) < 1e-9
+    # chaque segment part de la fin du précédent quand le stylo reste posé
+    for (_, _, x1, y1), (x0, y0, _, _), continu in zip(segs, segs[1:], meme[1:]):
+        assert not continu or math.dist((x1, y1), (x0, y0)) < 1e-9
+
+    segs, meme, poses = tracer(1.0)  # l'écart de 1 mm est joint aussi (bornes comprises)
+    assert len(segs) == 7 and poses == 2

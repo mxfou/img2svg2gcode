@@ -348,11 +348,15 @@ def _traiter_couleur_etape6(args):
     return couleur
 
 
-def optimiser_traces(fichiers, facteur_echelle, taille_nettoyage, taille_approximation, couleur):
+def optimiser_traces(fichiers, facteur_echelle, taille_nettoyage, taille_approximation, couleur,
+                     taille_jonction=0.0):
     """
     Prépare le tracé d'une couleur : lecture de ses SVG (dans l'ordre donné),
     mise à l'échelle, nettoyage des segments trop courts, ordre des segments
-    par plus proche voisin (k-d tree) et linéarisation des courbes de Bézier.
+    par plus proche voisin (k-d tree), linéarisation des courbes de Bézier et
+    jonction des traits proches : quand le trait suivant commence à au plus
+    `taille_jonction` mm de la fin du précédent, un pont droit les relie et le
+    stylo reste posé (0 : aucune jonction).
 
     Retourne None s'il ne reste aucun segment, sinon un dictionnaire :
     `segments` (svgpathtools.Line en mm, dans l'ordre du tracé),
@@ -491,6 +495,23 @@ def optimiser_traces(fichiers, facteur_echelle, taille_nettoyage, taille_approxi
                     meme_point_final.append(bool(meme1))
                 else:
                     meme_point_final.append(True)
+
+    # --- Jonction des traits proches ---
+    if taille_jonction > 0 and chemin_final:
+        joints, meme_joints, jonctions = [chemin_final[0]], [meme_point_final[0]], 0
+        for seg, meme in zip(chemin_final[1:], meme_point_final[1:]):
+            if not meme:
+                ecart = abs(seg.start - joints[-1].end)
+                if ecart <= taille_jonction:
+                    if ecart > 0:
+                        joints.append(svgpathtools.Line(joints[-1].end, seg.start))
+                        meme_joints.append(True)
+                    meme = True
+                    jonctions += 1
+            joints.append(seg)
+            meme_joints.append(meme)
+        chemin_final, meme_point_final = joints, meme_joints
+        print(f"[{couleur}] {jonctions} traits joints au précédent (écart ≤ {taille_jonction:g} mm)")
 
     return {"segments": chemin_final, "meme_point_final": meme_point_final,
             "attributs_svg": attributs_svg, "sens": sens, "meme_point": meme_point}

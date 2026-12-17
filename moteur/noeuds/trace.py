@@ -130,8 +130,8 @@ def _preparer_encre(args):
     """Worker : tracé optimisé (SVG en mm) et G-code « prêt » du traceur
     d'une encre (voir moteur/traceur.py). Retourne le bilan du G-code, ou
     None si aucun trait ne reste après le nettoyage."""
-    nom, fichiers, facteur, nettoyage, approximation, dossier, r, encre_ = args
-    resultat = ip.optimiser_traces(fichiers, facteur, nettoyage, approximation, nom)
+    nom, fichiers, facteur, nettoyage, approximation, jonction, dossier, r, encre_ = args
+    resultat = ip.optimiser_traces(fichiers, facteur, nettoyage, approximation, nom, jonction)
     if resultat is None:
         return None
     segments = resultat["segments"]
@@ -182,14 +182,15 @@ class TailleDessin(TypeNoeud):
 class GCode(TypeNoeud):
     id = "gcode"
     parallelisme = "calques"
-    version = 3
+    version = 4
     titre = "G-code"
     categorie = "Tracé"
     description = ("Met les tracés à la taille du dessin (ses réglages, ou l'entrée taille si elle est "
                    "branchée), supprime les traits trop courts, ordonne les traits pour réduire les "
-                   "déplacements à vide et écrit un G-code par encre, « prêt » pour le traceur n°5 : le "
-                   "dessin part du coin bas gauche de la feuille (calée au coin de la machine), à la marge "
-                   "choisie, avec son bilan (longueurs, durée) en tête du fichier.")
+                   "déplacements à vide, joint les traits presque bout à bout pour lever moins souvent le "
+                   "stylo et écrit un G-code par encre, « prêt » pour le traceur n°5 : le dessin part du "
+                   "coin bas gauche de la feuille (calée au coin de la machine), à la marge choisie, avec "
+                   "son bilan (longueurs, durée) en tête du fichier.")
     entrees = (Port("traces", "traces", "tracés"),
                Port("taille", "taille", "taille du dessin", multiple=False, optionnel=True))
     sorties = (Port("gcode", "gcode", "G-code"), Port("traces", "traces", "tracés en mm"))
@@ -198,6 +199,9 @@ class GCode(TypeNoeud):
         Reglage("nettoyage", "longueur min des traits (mm)", "reel", 1.0, 0, 50, 0.1),
         Reglage("approximation", "longueur des segments d'approximation des courbes (mm)", "reel", 0.5,
                 0.01, 2, 0.01),
+        Reglage("jonction", "joindre les traits distants de moins de (mm)", "reel", 0.5, 0, 5, 0.05,
+                aide="le stylo reste posé et trace un pont droit par-dessus l'écart, au lieu de se lever ; "
+                     "le garder sous la largeur du trait du stylo ; 0 : jamais"),
         Reglage("feuille", "feuille", "option", "A3", choix=(("A3", "A3 (297 × 420)"), ("A4", "A4 (210 × 297)"),
                                                              ("A5", "A5 (148 × 210)"))),
         Reglage("orientation", "orientation de la feuille", "option", "portrait",
@@ -257,7 +261,7 @@ class GCode(TypeNoeud):
         encres = {nom: membres[0]["meta"].get("encre") or {"nom": nom} for nom, membres in groupes.items()}
         reglages = {c: r[c] for c in ("feuille", "orientation", "marge", "vitesse", "z_leve", "z_pose")}
         bilans = executer_en_parallele(_preparer_encre, [
-            (nom, [c["chemin"] for c in membres], facteur, r["nettoyage"], r["approximation"],
+            (nom, [c["chemin"] for c in membres], facteur, r["nettoyage"], r["approximation"], r["jonction"],
              str(ctx.dossier), reglages, encres[nom])
             for nom, membres in groupes.items()])
         largeur_f, hauteur_f = traceur.dimensions_feuille(r["feuille"], r["orientation"])

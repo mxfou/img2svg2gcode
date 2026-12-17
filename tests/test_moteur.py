@@ -934,3 +934,85 @@ def test_version_du_code_sans_git(tmp_path):
     subprocess.run(["git", "init", "-q"], cwd=depot, check=True)
     subprocess.run(["git", "add", "-A"], cwd=depot, check=True)
     assert version_du_code(copie) == version_du_code(depot)
+
+
+def _retouche(effet, forme, calque="", taille=None, points=()):
+    operation = {"effet": effet, "forme": forme, "calque": calque}
+    if taille is not None:
+        operation["taille"] = taille
+    if forme != "tout":
+        operation["points"] = [int(v) for v in points]
+    return operation
+
+
+def test_retouche_a_la_main(tmp_path, donnees):
+    from moteur.noeuds.retouche import masque_retouche, retoucher
+    reglage = registre.type_noeud("retouche").reglage("operations")
+    # validation : formes, bornes, taille obligatoire pour un trait, limite de points
+    assert reglage.valider([_retouche("effacer", "tout")]) == [{"effet": "effacer", "forme": "tout", "calque": ""}]
+    for mauvais in ([{"effet": "effacer", "forme": "trait", "points": [1, 2]}],    # trait sans taille
+                    [_retouche("effacer", "zone", points=[0, 0, 10, 10])],         # zone de 2 points
+                    [_retouche("garder", "trait", taille=10, points=[0, 0, 1])],   # points impairs
+                    [_retouche("effacer", "trait", taille=10, points=[0, 30000])],  # hors bornes
+                    [_retouche("effacer", "trait", "bleu clair", 10, [0, 0])],      # nom de calque
+                    [{**_retouche("effacer", "tout"), "couleur": "#000000"}],       # clé inconnue
+                    [{**_retouche("effacer", "trait", taille=10), "points": [0.5, 0]}],  # pas un entier
+                    [_retouche("effacer", "trait", taille=10, points=[0, 0] * (registre.RETOUCHE_POINTS_MAX + 1))]):
+        with pytest.raises(ValueError, match="retouche"):
+            reglage.valider(mauvais)
+
+    # masque : un trait horizontal au milieu, épais de 10 % de la largeur ; « tout » puis « garder »
+    trait = _retouche("effacer", "trait", taille=1000, points=[2000, 5000, 8000, 5000])
+    masque = np.asarray(masque_retouche([trait], "", (100, 50)))
+    assert masque[25, 50] == 0 and masque[25, 17] == 0 and masque[25, 10] == 255 and masque[10, 50] == 255
+    ne_garder_que = [_retouche("effacer", "tout"), _retouche("garder", "zone", points=[0, 0, 5000, 0, 5000, 10000, 0, 10000])]
+    masque = np.asarray(masque_retouche(ne_garder_que, "", (100, 50)))
+    assert masque[25, 20] == 255 and masque[25, 80] == 0
+    # une retouche d'un autre calque ne compte pas
+    assert np.asarray(masque_retouche([{**trait, "calque": "bleu"}], "rouge", (100, 50))).min() == 255
+
+    # effacé : blanc (gris, couleur, 16 bits) ou transparent (image transparente) ; bords adoucis
+    Image.new("L", (100, 50), 40).save(tmp_path / "gris.png")
+    image, efface = retoucher(tmp_path / "gris.png", [trait], "", 0)
+    pixels = np.asarray(image)
+    assert image.mode == "L" and pixels[25, 50] == 255 and pixels[10, 50] == 40 and 0.12 < efface < 0.16
+    Image.new("RGB", (100, 50), (10, 20, 30)).save(tmp_path / "rgb.png")
+    pixels = np.asarray(retoucher(tmp_path / "rgb.png", [trait], "", 0)[0])
+    assert pixels[25, 50].tolist() == [255, 255, 255] and pixels[10, 50].tolist() == [10, 20, 30]
+    Image.fromarray(np.full((50, 100), 1000, np.uint16)).save(tmp_path / "16.png")
+    image = retoucher(tmp_path / "16.png", [trait], "", 0)[0]
+    assert image.mode.startswith("I") and np.asarray(image)[25, 50] == 65535 and np.asarray(image)[10, 50] == 1000
+    Image.new("RGBA", (100, 50), (10, 20, 30, 200)).save(tmp_path / "rgba.png")
+    image = retoucher(tmp_path / "rgba.png", [trait], "", 0)[0]
+    assert image.mode == "RGBA" and np.asarray(image)[25, 50, 3] == 0 and np.asarray(image)[10, 50, 3] == 200
+    doux = np.asarray(retoucher(tmp_path / "gris.png", [trait], "", 3)[0])
+    assert 40 < doux[25 - 6, 50] < 255  # un dégradé au bord du trait
+
+    # dans une toile : toutes les couches, ou une seule ; sans retouche, le fichier reçu tel quel
+    t = toile.nouvelle_toile("essai")
+    t["noeuds"] = {
+        "image": {"type": "image", "reglages": {"image": _image(donnees)}},
+        "niveaux": {"type": "niveaux", "reglages": {"nombre": 2},
+                    "entrees": {"images": [{"noeud": "image", "port": "image"}]}},
+        "retouche": {"type": "retouche", "reglages": {"operations": [
+            _retouche("effacer", "zone", points=[0, 0, 5000, 0, 5000, 10000, 0, 10000]),
+            _retouche("effacer", "tout", "image_50"), _retouche("garder", "tout", "absent")]},
+            "entrees": {"images": [{"noeud": "niveaux", "port": "niveaux"}]}},
+    }
+    t = toile.valider(t)[0]
+    ident = donnees.creer(t)
+    execution.executer(t, donnees.dossier_toile(ident), donnees.env)
+    etats = execution.etats(t, donnees.dossier_toile(ident), donnees.env)
+    sortie = etats["retouche"]["resultat"]
+    assert [(c["nom"], c["meta"]["niveau"]) for c in sortie["sorties"]["images"]] == [("image_0", 0), ("image_50", 50)]
+    assert any("absent" in a for a in sortie["avertissements"])
+    zero, cinquante = (np.asarray(Image.open(os.path.join(sortie["dossier"], c["fichier"])).convert("L"))
+                       for c in sortie["sorties"]["images"])
+    assert (zero[:, :30] == 255).all() and zero[:, 30:].min() < 255 and (cinquante == 255).all()
+    # sans retouche : lien vers le fichier reçu
+    t["noeuds"]["retouche"]["reglages"]["operations"] = []
+    execution.executer(t, donnees.dossier_toile(ident), donnees.env)
+    etats = execution.etats(t, donnees.dossier_toile(ident), donnees.env)
+    recu, rendu = etats["niveaux"]["resultat"], etats["retouche"]["resultat"]
+    assert all(os.path.samefile(os.path.join(recu["dossier"], a["fichier"]), os.path.join(rendu["dossier"], b["fichier"]))
+               for a, b in zip(recu["sorties"]["niveaux"], rendu["sorties"]["images"]))

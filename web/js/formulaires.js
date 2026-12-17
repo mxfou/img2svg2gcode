@@ -283,6 +283,18 @@ function champStyles(valeur, changer, calques, largeurDefaut) {
     calques ? null : el("small", { class: "discret" }, "Calcule les nœuds d'avant pour régler chaque G-code."));
 }
 
+// Retouche à la main : le résumé des retouches et la fenêtre où les peindre
+// (options.retouche, préparé par l'inspecteur)
+function champRetouche(retouche) {
+  if (!retouche) return el("span", { class: "discret" }, "retouches");
+  return el("div", { class: "champ-retouche" },
+    el("span", {}, retouche.resume),
+    retouche.message ? el("small", { class: "discret" }, retouche.message) : null,
+    el("div", { class: "actions" },
+      el("button", { disabled: !retouche.pret, onclick: retouche.ouvrir }, "✏️ Retoucher…"),
+      retouche.calculer ? el("button", { onclick: retouche.calculer }, "▶ Calculer les nœuds d'avant") : null));
+}
+
 export function controleReglage(r, valeur, changer, options = {}) {
   let controle;
   switch (r.type) {
@@ -329,6 +341,9 @@ export function controleReglage(r, valeur, changer, options = {}) {
     case "groupes":
       controle = champGroupes(valeur, changer, options.calquesEntree);
       break;
+    case "retouche":
+      controle = champRetouche(options.retouche);
+      break;
     case "consigne": {
       controle = el("textarea", { rows: 4, maxlength: 4000, spellcheck: "true" });
       controle.value = valeur;
@@ -351,7 +366,8 @@ export function controleReglage(r, valeur, changer, options = {}) {
   return el("div", { class: `reglage${modifie ? " modifie" : ""}` },
     el("label", {}, r.libelle,
       modifie && r.type !== "image" && options.reinitialiser
-        ? el("button", { class: "lien-discret", title: `valeur par défaut : ${JSON.stringify(r.defaut)}`,
+        ? el("button", { class: "lien-discret", title: r.type === "retouche" ? "retirer toutes les retouches"
+                                                                              : `valeur par défaut : ${JSON.stringify(r.defaut)}`,
                          onclick: options.reinitialiser }, "↺") : null),
     r.aide ? el("small", { class: "discret" }, r.aide) : null,
     controle);

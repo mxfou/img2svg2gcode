@@ -49,6 +49,14 @@ MOTIF_RANGS = re.compile(r"^\s*\d+(\s*-\s*\d+)?(\s*,\s*\d+(\s*-\s*\d+)?)*\s*$")
 RANG_MAX = 999
 STYLES_MAX = 100
 EPAISSEUR_STYLE = (0.05, 3.0)  # largeur du trait d'un style (mm)
+# Retouche à la main (voir moteur/noeuds/retouche.py) : coordonnées et
+# tailles en dix-millièmes de la largeur (x, taille) et de la hauteur (y)
+RETOUCHE_UNITE = 10000
+RETOUCHE_OPERATIONS_MAX = 3000
+RETOUCHE_POINTS_MAX = 40000  # en tout : la toile entière reste sous 2 Mo
+RETOUCHE_EFFETS = ("effacer", "garder")
+RETOUCHE_FORMES = ("trait", "zone", "tout")
+RETOUCHE_CLES = {"effet", "forme", "calque", "taille", "points"}
 
 
 def lire_groupes(texte):
@@ -120,7 +128,12 @@ class Reglage:
     - `identifiant` : modèle Venice, format, résolution… (vide : celui par défaut) ;
     - `consigne` : texte libre envoyé à Venice (jamais à G'MIC), sur plusieurs lignes ;
     - `styles` : par nom de calque reçu, `{"couleur": "#rrggbb", "epaisseur": mm}`
-      (l'un ou l'autre ; vide : ceux par défaut).
+      (l'un ou l'autre ; vide : ceux par défaut) ;
+    - `retouche` : liste d'opérations appliquées dans l'ordre, chacune
+      `{"effet": "effacer" | "garder", "forme": "trait" | "zone" | "tout",
+      "calque": nom du calque visé ("" : tous), "taille": diamètre (trait),
+      "points": [x0, y0, x1, y1…] (trait : 1 point au moins, zone : 3)}`,
+      nombres entiers en `RETOUCHE_UNITE` de l'image.
     """
     cle: str
     libelle: str
@@ -189,6 +202,40 @@ class Reglage:
             if propre:
                 styles[nom] = propre
         return styles
+
+    def _retouche(self, valeur):
+        if not isinstance(valeur, list) or len(valeur) > RETOUCHE_OPERATIONS_MAX:
+            raise self._erreur(f"liste de {RETOUCHE_OPERATIONS_MAX} retouches au plus attendue")
+        def entier(v, bas, haut):
+            return isinstance(v, int) and not isinstance(v, bool) and bas <= v <= haut
+
+        operations, total = [], 0
+        for k, operation in enumerate(valeur, 1):
+            if not isinstance(operation, dict) or not set(operation) <= RETOUCHE_CLES:
+                raise self._erreur(f"retouche {k} : effet, forme, calque, taille et points attendus")
+            effet, forme, calque = operation.get("effet"), operation.get("forme"), operation.get("calque", "")
+            if effet not in RETOUCHE_EFFETS or forme not in RETOUCHE_FORMES:
+                raise self._erreur(f"retouche {k} : effet ou forme inconnus")
+            if not isinstance(calque, str) or (calque and not MOTIF_NOM_CALQUE.match(calque)):
+                raise self._erreur(f"retouche {k} : nom de calque invalide")
+            propre = {"effet": effet, "forme": forme, "calque": calque}
+            if forme != "tout":
+                points = operation.get("points")
+                minimum = 2 if forme == "trait" else 6
+                if (not isinstance(points, list) or len(points) < minimum or len(points) % 2
+                        or not all(entier(v, -RETOUCHE_UNITE, 2 * RETOUCHE_UNITE) for v in points)):
+                    raise self._erreur(f"retouche {k} : points attendus, en entiers de {-RETOUCHE_UNITE} "
+                                       f"à {2 * RETOUCHE_UNITE}")
+                total += len(points) // 2
+                if total > RETOUCHE_POINTS_MAX:
+                    raise self._erreur(f"retouche trop détaillée : {RETOUCHE_POINTS_MAX} points au plus en tout")
+                propre["points"] = list(points)
+            if forme == "trait":
+                if not entier(operation.get("taille"), 1, RETOUCHE_UNITE):
+                    raise self._erreur(f"retouche {k} : taille de 1 à {RETOUCHE_UNITE} attendue")
+                propre["taille"] = operation["taille"]
+            operations.append(propre)
+        return operations
 
     def valider(self, valeur):
         """Valeur contrôlée et normalisée, ou `ValueError` au libellé clair."""
@@ -264,6 +311,8 @@ class Reglage:
             return " ; ".join(", ".join(r.strip().replace(" ", "") for r in m.split(",")) for m in morceaux)
         if self.type == "styles":
             return self._styles(valeur)
+        if self.type == "retouche":
+            return self._retouche(valeur)
         if self.type == "rangs":
             if (not isinstance(valeur, str) or len(valeur) > 200 or not MOTIF_RANGS.match(valeur)
                     or not all(1 <= int(n) <= RANG_MAX for n in re.findall(r"\d+", valeur))):

@@ -8,6 +8,7 @@ import { typeNoeud, valeurReglage, libelleTypeDonnees, sortiesDuNoeud } from "./
 import { controleReglage } from "./formulaires.js";
 import { choisirImage, ouvrirVisionneuse, pipette } from "./fenetres.js";
 import { formulaireVenice, dollars, ligneCompteVenice } from "./venice.js";
+import { calquesRecus, ouvrirRetouche, resumeRetouche } from "./retouche.js";
 
 const LIBELLES_ETAT = { a_jour: "à jour", perime: "périmé", jamais: "jamais calculé", incomplet: "incomplet" };
 const COULEURS_NOTES = ["#fff3b0", "#ffd6e0", "#cfe8ff", "#d4f5d0", "#e9e4dc"];
@@ -122,6 +123,7 @@ function panneauNoeud(ed, id) {
       paletteTrouvee,
       pipette: { source: imageEntree(ed, id, type), ouvrir: (palette) => pipette({ source: imageEntree(ed, id, type), palette }) },
       calquesEntree: calquesEntree(ed, id, type),
+      retouche: r.type === "retouche" ? optionsRetouche(ed, id) : null,
       valeurs: Object.fromEntries(type.reglages.map((x) => [x.cle, valeurReglage(noeud, x)])),
       choixImage: (valeur, changer) => choixImage(valeur, changer, principal),
       reinitialiser: () => { ed.changerReglage(id, r.cle, r.defaut); ed.selectionChangee(); },
@@ -172,6 +174,25 @@ function imageEntree(ed, id, type) {
   if (calque) return urlFichier(ed.id, lien.noeud, resultat.empreinte, calque.fichier);
   const source = ed.toile.noeuds[lien.noeud];
   return source?.type === "image" && source.reglages?.image ? `/api/bibliotheque/${source.reglages.image}/image` : null;
+}
+
+// Nœud Retouche à la main : résumé, et la fenêtre si l'image reçue est calculée
+function optionsRetouche(ed, id) {
+  const recus = calquesRecus(ed, id);
+  let message = null;
+  if (!recus.calques) {
+    message = recus.manquant ? "Calcule d'abord les nœuds d'avant : l'image à retoucher apparaîtra."
+                             : "Branche d'abord une image sur ce nœud.";
+  } else if (recus.perimes) {
+    message = "Les nœuds d'avant ont changé depuis leur dernier calcul : la fenêtre montrera l'ancienne image.";
+  }
+  return {
+    resume: resumeRetouche(ed.toile.noeuds[id].reglages?.operations || []),
+    message,
+    pret: !!recus.calques,
+    ouvrir: () => ouvrirRetouche(ed, id),
+    calculer: recus.manquant ? () => ed.executer(recus.manquant) : null,
+  };
 }
 
 // Calques reçus sur la première entrée d'un nœud, d'après les résultats des

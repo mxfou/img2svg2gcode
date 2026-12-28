@@ -372,7 +372,9 @@ def optimiser_traces(fichiers, facteur_echelle, taille_nettoyage, taille_approxi
     for fichier_entree in fichiers:
         fich = os.path.basename(fichier_entree)
         chemins, attributs, attributs_svg = svgpathtools.svg2paths2(fichier_entree)
-        print(f"[{couleur}] {len(chemins[0])} chemins dans {fich}")
+        # un SVG peut n'avoir aucun chemin (AutoTrace ne trace rien d'un bloc
+        # plein collé à trois bords de l'image) : la couleur est alors ignorée
+        print(f"[{couleur}] {len(chemins)} chemins ({sum(len(c) for c in chemins)} segments) dans {fich}")
         attributs_svg["width"]  = str(float(attributs_svg["width"])  * facteur_echelle)
         attributs_svg["height"] = str(float(attributs_svg["height"]) * facteur_echelle)
         for chemin in chemins:

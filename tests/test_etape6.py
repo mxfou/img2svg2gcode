@@ -131,3 +131,16 @@ def test_jonction_des_traits_proches(tmp_path):
 
     segs, meme, poses = tracer(1.0)  # l'écart de 1 mm est joint aussi (bornes comprises)
     assert len(segs) == 7 and poses == 2
+
+
+def test_svg_sans_chemin(tmp_path):
+    """Un SVG vide (AutoTrace ne trace rien d'un bloc plein collé à trois bords
+    de l'image) ne fait plus planter le G-code : seul, la couleur est ignorée ;
+    avec un autre SVG de la même encre, seul celui-ci compte."""
+    vide = tmp_path / "vide.svg"
+    vide.write_text('<?xml version="1.0" standalone="yes"?>\n'
+                    '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60">\n</svg>\n', encoding="utf-8")
+    assert ip.optimiser_traces([str(vide)], 1.0, 0.0, 0.5, "rouge") is None
+    entree, _ = _preparer_entree(tmp_path, [svgpathtools.Line(10 + 10j, 20 + 10j)])
+    resultat = ip.optimiser_traces([str(vide), str(entree / "image_black_0.svg")], 1.0, 0.0, 0.5, "rouge")
+    assert len(resultat["segments"]) == 1  # le trait de l'autre SVG

@@ -32,12 +32,13 @@ from moteur.resultats import Resultats
 
 
 class Environnement:
-    """Ce que les nœuds peuvent consulter : la bibliothèque d'images, et
-    l'accès à Venice (nœuds payants, dans le serveur seulement)."""
+    """Ce que les nœuds peuvent consulter : la bibliothèque d'images, les
+    objets 3D, et l'accès à Venice (nœuds payants, dans le serveur seulement)."""
 
-    def __init__(self, bibliotheque, venice=None):
+    def __init__(self, bibliotheque, venice=None, objets3d=None):
         self.bibliotheque = bibliotheque
         self.venice = venice
+        self.objets3d = objets3d
 
 
 def hacher(donnees):

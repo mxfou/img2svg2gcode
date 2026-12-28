@@ -34,6 +34,7 @@ TYPES_DONNEES = {
     "taille": "taille du dessin",
     "dessin": "dessin SVG en mm (à télécharger)",
     "palette": "palette de couleurs",
+    "objet3d": "objet 3D (maillage)",
 }
 MOTIF_NOM_CALQUE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MOTIF_HEX = re.compile(r"^#[0-9a-f]{6}$")
@@ -145,6 +146,7 @@ class Reglage:
     - `stylos` : liste de couleurs `{"hex": "#rrggbb", "stylo": "nom du
       stylo"}` (nom facultatif, `STYLO_MAX` caractères), toutes différentes ;
     - `image` : identifiant d'une image de la bibliothèque ;
+    - `objet3d` : identifiant d'un objet 3D (STL, OBJ ; vide : aucun) ;
     - `rangs` : rangs de calques, « 1 », « 2, 4-6 »… (voir `lire_rangs`) ;
     - `groupes` : groupes de rangs séparés par « ; », « 1, 3 ; 2, 4-5 » (vide : aucun) ;
     - `identifiant` : modèle Venice, format, résolution… (vide : celui par défaut) ;
@@ -351,6 +353,10 @@ class Reglage:
         if self.type == "image":
             if not isinstance(valeur, str) or (valeur and not MOTIF_ID_IMAGE.match(valeur)):
                 raise self._erreur("identifiant d'image de la bibliothèque attendu")
+            return valeur
+        if self.type == "objet3d":
+            if not isinstance(valeur, str) or (valeur and not MOTIF_ID_IMAGE.match(valeur)):
+                raise self._erreur("identifiant d'objet 3D attendu")
             return valeur
         if self.type == "identifiant":
             if not isinstance(valeur, str) or not MOTIF_IDENTIFIANT.match(valeur):

@@ -6,10 +6,11 @@ enregistrés depuis une sélection de nœuds.
     <données>/toiles/<id>/resultats/...
     <données>/modeles/<id>.json    {"titre", "cree", "modifie", "branche"}
     <données>/palettes/<id>.json   {"titre", "cree", "modifie", "couleurs"} (« Mes palettes »)
+    <données>/objets3d/            objets 3D (STL, OBJ) communs (voir objets3d.py)
 
-Une image de la bibliothèque a au plus une toile, de même identifiant : son
-nœud `image` est l'image de départ, qu'on ne peut ni retirer ni changer, et
-le nom de la toile est celui de l'image. La toile `generation` (cachée) sert
+Une image de la bibliothèque, comme un objet 3D, a au plus une toile, de
+même identifiant : son nœud de départ (`image`, ou `objet`) ne peut être ni
+retiré ni changé, et le nom de la toile est celui de l'image (de l'objet). La toile `generation` (cachée) sert
 à créer des images avec Venice depuis l'accueil. Les modèles enregistrés
 avant les branches (`"toile"` : une toile entière) sont lus comme une branche.
 
@@ -31,6 +32,7 @@ from pathlib import Path
 from moteur import registre
 from moteur import toile as mt
 from moteur.bibliotheque import Bibliotheque
+from moteur.objets3d import Objets3d
 from moteur.execution import Environnement
 
 MOTIF_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
@@ -100,7 +102,9 @@ class Donnees:
         self.palettes = self.racine / "palettes"
         self.palettes.mkdir(exist_ok=True)
         self.bibliotheque = Bibliotheque(self.racine / "bibliotheque")
-        self.env = Environnement(self.bibliotheque)
+        self.objets3d = Objets3d(self.racine / "objets3d",
+                                 lambda ident: self.existe(ident) or self.bibliotheque.fiche(ident) is not None)
+        self.env = Environnement(self.bibliotheque, objets3d=self.objets3d)
 
     def dossier_toile(self, ident):
         if not isinstance(ident, str) or not MOTIF_ID_TOILE.match(ident):
@@ -150,18 +154,33 @@ class Donnees:
                 self.creer(mt.toile_d_image(image, fiche.get("nom") or ""), image)
         return image
 
-    def _image_principale(self, ident, toile):
-        """Toile d'une image : son nœud Image doit rester, sur cette image, et
-        son nom est celui de l'image (le renommer renomme l'image)."""
-        fiche = self.bibliotheque.fiche(ident)
+    def toile_de_l_objet(self, objet):
+        """Identifiant de la toile de l'objet 3D `objet`, créée au besoin (son
+        seul nœud Objet 3D). `KeyError` si l'objet n'existe pas."""
+        fiche = self.objets3d.fiche(objet)
         if fiche is None:
+            raise KeyError(objet)
+        if not self.existe(objet):
+            with contextlib.suppress(FileExistsError):
+                self.creer(mt.toile_d_objet(objet, fiche.get("nom") or ""), objet)
+        return objet
+
+    def _source_principale(self, ident, toile):
+        """Toile d'une image (d'un objet 3D) : son nœud de départ doit rester,
+        sur cette image (cet objet), et son nom est celui de la source (le
+        renommer la renomme)."""
+        for magasin, noeud, quoi in ((self.bibliotheque, mt.NOEUD_IMAGE, "le nœud Image de la toile (son image de départ)"),
+                                     (self.objets3d, mt.NOEUD_OBJET, "le nœud Objet 3D de la toile (son objet de départ)")):
+            fiche = magasin.fiche(ident)
+            if fiche is None:
+                continue
+            if not mt.est_noeud_de_depart(toile, noeud, ident):
+                raise ValueError(f"{quoi} ne peut être ni retiré ni changé")
+            nom = toile["nom"].strip()
+            if nom and nom != fiche.get("nom"):
+                magasin.renommer(ident, nom)
+            toile["nom"] = nom or fiche.get("nom") or ""
             return toile
-        if not mt.est_noeud_de_depart(toile, mt.NOEUD_IMAGE, ident):
-            raise ValueError("le nœud Image de la toile (son image de départ) ne peut être ni retiré ni changé")
-        nom = toile["nom"].strip()
-        if nom and nom != fiche.get("nom"):
-            self.bibliotheque.renommer(ident, nom)
-        toile["nom"] = nom or fiche.get("nom") or ""
         return toile
 
     def enregistrer(self, ident, toile, revision_attendue=None):
@@ -170,7 +189,7 @@ class Donnees:
         actuelle = self.lire(ident)
         if revision_attendue is not None and revision_attendue != actuelle["revision"]:
             raise ConflitRevision(actuelle["revision"])
-        toile = self._image_principale(ident, mt.valider(toile)[0])
+        toile = self._source_principale(ident, mt.valider(toile)[0])
         toile["revision"] = actuelle["revision"] + 1
         if "cree" in actuelle:
             toile["cree"] = actuelle["cree"]

@@ -217,9 +217,11 @@ def terminaux(toile):
 # (l'image, ou un autre nœud) : toutes du même type de données.
 
 NOEUD_IMAGE = "image"
+NOEUD_OBJET = "objet"
 # Sources d'une toile : type de son nœud de départ → (identifiant de ce nœud,
-# réglage qui désigne la source). Une toile d'image part de son nœud Image.
-SOURCES = {"image": (NOEUD_IMAGE, "image")}
+# réglage qui désigne la source). Une toile d'image part de son nœud Image,
+# celle d'un objet 3D de son nœud Objet 3D.
+SOURCES = {"image": (NOEUD_IMAGE, "image"), "objet3d": (NOEUD_OBJET, "objet")}
 TAILLE_NOEUD = (210, 170)          # taille indicative d'un nœud Image (plan.js)
 HAUTEUR_TITRE, HAUTEUR_PORT = 50, 28  # les autres : une ligne par entrée ou sortie
 MARGES_CADRE = (30, 60, 30, 30)    # gauche, haut, droite, bas (editeur.js, ajouterCadre)
@@ -231,6 +233,14 @@ def toile_d_image(image, nom=""):
     """Toile neuve d'une image : son seul nœud Image."""
     toile = nouvelle_toile(nom)
     toile["noeuds"][NOEUD_IMAGE] = {"type": "image", "position": [0, 0], "reglages": {"image": image},
+                                    "entrees": {}}
+    return valider(toile)[0]
+
+
+def toile_d_objet(objet, nom=""):
+    """Toile neuve d'un objet 3D : son seul nœud Objet 3D."""
+    toile = nouvelle_toile(nom)
+    toile["noeuds"][NOEUD_OBJET] = {"type": "objet3d", "position": [0, 0], "reglages": {"objet": objet},
                                     "entrees": {}}
     return valider(toile)[0]
 
@@ -308,7 +318,7 @@ def sorties_du_noeud(noeuds, ident):
 
 def taille_noeud(noeud):
     """(largeur, hauteur) approchée d'un nœud tel que la page le dessine."""
-    if noeud["type"] == "image":
+    if noeud["type"] in SOURCES:
         return TAILLE_NOEUD
     try:
         type_noeud = registre.type_noeud(noeud["type"])

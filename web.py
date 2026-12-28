@@ -81,6 +81,7 @@ RACINE = Path(__file__).resolve().parent
 DOSSIER_WEB = RACINE / "web"
 
 TAILLE_MAX_ENVOI = 40 * 1024 * 1024  # image envoyée (octets)
+TAILLE_MAX_OBJET = 64 * 1024 * 1024  # objet 3D envoyé (STL, OBJ)
 TAILLE_MAX_TOILE = 2 * 1024 * 1024   # document JSON d'une toile
 TAILLE_MINIATURE_MAX = 2000          # px
 MOTIF_NOM_FICHIER = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
@@ -657,16 +658,27 @@ def _image_de_la_toile(toile):
 
 
 def resume_toile(donnees, calculs, ident):
-    """Résumé pour l'accueil ; la vignette est toujours celle de l'image de départ."""
+    """Résumé pour l'accueil ; la vignette est toujours celle de la source
+    (l'image de départ, ou l'aperçu de l'objet 3D). `genre` : « image » ou
+    « objet3d » pour la toile d'une image ou d'un objet (même identifiant),
+    None pour une toile libre."""
     toile = donnees.lire(ident)
     dossier = donnees.dossier_toile(ident)
-    image = _image_de_la_toile(toile)
+    type_source, source = mt.source_de_la_toile(toile)
+    image = source if type_source == "image" else None
+    genre = None
+    if source == ident:
+        genre = "image" if type_source == "image" else "objet3d"
+    apercu = None
+    if type_source == "image":
+        apercu = f"/api/bibliotheque/{source}/vignette"
+    elif type_source == "objet3d":
+        apercu = f"/api/objets3d/{source}/apercu.svg"
     return {"id": ident, "nom": toile["nom"], "cree": toile.get("cree"), "revision": toile["revision"],
             "modifie": time.strftime("%Y-%m-%dT%H:%M:%S",
                                      time.localtime((dossier / "toile.json").stat().st_mtime)),
             "noeuds": len(toile["noeuds"]), "branches": len(toile["cadres"]), "image": image,
-            "execution": calculs.lire(ident),
-            "apercu": f"/api/bibliotheque/{image}/vignette" if image else None}
+            "genre": genre, "source": source, "execution": calculs.lire(ident), "apercu": apercu}
 
 
 def images_utilisees(donnees):
@@ -685,6 +697,21 @@ def images_utilisees(donnees):
     return utilisees
 
 
+def objets_utilises(donnees):
+    """{identifiant d'objet 3D : [noms des autres toiles qui l'utilisent]}."""
+    utilises = {}
+    for ident in donnees.lister():
+        try:
+            toile = donnees.lire(ident)
+        except (KeyError, ValueError):
+            continue
+        for contenu in toile["noeuds"].values():
+            objet = contenu["reglages"].get("objet") if contenu["type"] == "objet3d" else None
+            if objet and objet != ident:
+                utilises.setdefault(objet, []).append(toile["nom"] or ident)
+    return utilises
+
+
 # ---------------------------------------------------------------------------
 # Routes : configuration
 # ---------------------------------------------------------------------------
@@ -697,7 +724,8 @@ def _config_compressee():
     if not _CONFIG:
         types = [t.en_json() for t in registre.types().values()]
         contenu = json.dumps({"types": types, "modeles": mt.modeles(), "types_donnees": registre.TYPES_DONNEES,
-                              "limites": {"taille_max_envoi": TAILLE_MAX_ENVOI}}, ensure_ascii=False).encode()
+                              "limites": {"taille_max_envoi": TAILLE_MAX_ENVOI,
+                                          "taille_max_objet": TAILLE_MAX_OBJET}}, ensure_ascii=False).encode()
         _CONFIG["brut"] = contenu
         _CONFIG["gzip"] = gzip.compress(contenu, 6)
         _CONFIG["etag"] = '"' + hashlib.sha256(contenu).hexdigest()[:16] + '"'
@@ -799,6 +827,81 @@ async def route_image_toile(request):
         ident = await run_in_threadpool(donnees.toile_de_l_image, image)
     except KeyError:
         raise HTTPException(404, "image inconnue") from None
+    return JSONResponse({"id": ident}, status_code=200 if existait else 201)
+
+
+async def route_objets3d(request):
+    """Tous les objets 3D (fiches), du plus récent au plus ancien."""
+    return JSONResponse({"objets": await run_in_threadpool(request.app.state.donnees.objets3d.lister)})
+
+
+async def route_objet3d_ajouter(request):
+    """Fichier STL ou OBJ brut dans le corps de la requête ; son nom d'origine
+    dans l'en-tête X-Nom-Fichier (encodé URL). 201 (nouveau) ou 200 (déjà là)."""
+    donnees = request.app.state.donnees
+    nom = os.path.basename(urllib.parse.unquote(request.headers.get("x-nom-fichier", "objet")))[:120] or "objet"
+    morceaux, taille = [], 0
+    async for morceau in request.stream():
+        taille += len(morceau)
+        if taille > TAILLE_MAX_OBJET:
+            raise HTTPException(413, f"fichier trop gros (maximum {TAILLE_MAX_OBJET // 2 ** 20} Mo)")
+        morceaux.append(morceau)
+    if not taille:
+        raise HTTPException(400, "fichier vide")
+    try:
+        fiche = await run_in_threadpool(donnees.objets3d.ajouter, b"".join(morceaux), nom)
+    except ValueError as e:
+        raise HTTPException(413 if "trop" in str(e) or "au plus" in str(e) else 400, str(e)) from None
+    return JSONResponse(fiche, status_code=200 if fiche.get("deja") else 201)
+
+
+async def route_objet3d_apercu(request):
+    chemin = request.app.state.donnees.objets3d.chemin_apercu(request.path_params["objet"])
+    if chemin is None:
+        raise HTTPException(404, "objet 3D inconnu")
+    return FileResponse(chemin, media_type="image/svg+xml",
+                        headers={**_entetes_fichier(chemin), "Cache-Control": "max-age=86400"})
+
+
+async def route_objet3d_fichier(request):
+    objets3d = request.app.state.donnees.objets3d
+    objet = request.path_params["objet"]
+    chemin, fiche = objets3d.chemin(objet), objets3d.fiche(objet)
+    if chemin is None:
+        raise HTTPException(404, "objet 3D inconnu")
+    nom = re.sub(r"[^\w. -]+", "_", fiche.get("nom") or chemin.name)
+    if not nom.lower().endswith(f".{fiche['ext']}"):
+        nom = f"{nom}.{fiche['ext']}"
+    return FileResponse(chemin, media_type="application/octet-stream", filename=nom)
+
+
+async def route_objet3d_supprimer(request):
+    """L'objet et sa toile (résultats compris) ; refusé si une autre toile
+    s'en sert ou si un calcul tourne sur la sienne."""
+    donnees, calculs = request.app.state.donnees, request.app.state.calculs
+    objet = request.path_params["objet"]
+    if donnees.objets3d.fiche(objet) is None:
+        raise HTTPException(404, "objet 3D inconnu")
+    utilises = await run_in_threadpool(objets_utilises, donnees)
+    if objet in utilises:
+        raise HTTPException(409, f"objet utilisé par : {', '.join(utilises[objet])}")
+    if donnees.existe(objet):
+        if calculs.actif(objet):
+            raise HTTPException(409, "annuler d'abord le calcul en cours sur sa toile")
+        await run_in_threadpool(donnees.supprimer, objet)
+    await run_in_threadpool(donnees.objets3d.supprimer, objet)
+    return Response(status_code=204)
+
+
+async def route_objet3d_toile(request):
+    """Toile de l'objet 3D (créée au besoin, avec son seul nœud Objet 3D) : {"id"}."""
+    donnees = request.app.state.donnees
+    objet = request.path_params["objet"]
+    existait = donnees.existe(objet)
+    try:
+        ident = await run_in_threadpool(donnees.toile_de_l_objet, objet)
+    except KeyError:
+        raise HTTPException(404, "objet 3D inconnu") from None
     return JSONResponse({"id": ident}, status_code=200 if existait else 201)
 
 
@@ -1447,6 +1550,12 @@ def creer_app(dossier_donnees=None, local=False, hotes=None, venice=None):
         Route("/api/bibliotheque/{image:str}/image", route_bibliotheque_image),
         Route("/api/bibliotheque/{image:str}/vignette", route_bibliotheque_vignette),
         Route("/api/images/{image:str}/toile", route_image_toile, methods=["POST"]),
+        Route("/api/objets3d", route_objets3d, methods=["GET"]),
+        Route("/api/objets3d", route_objet3d_ajouter, methods=["POST"]),
+        Route("/api/objets3d/{objet:str}/apercu.svg", route_objet3d_apercu, methods=["GET"]),
+        Route("/api/objets3d/{objet:str}/fichier", route_objet3d_fichier, methods=["GET"]),
+        Route("/api/objets3d/{objet:str}", route_objet3d_supprimer, methods=["DELETE"]),
+        Route("/api/objets3d/{objet:str}/toile", route_objet3d_toile, methods=["POST"]),
         Route("/api/generation", route_generation, methods=["POST"]),
         Route("/api/toiles", route_toiles, methods=["GET"]),
         Route("/api/toiles", route_toile_creer, methods=["POST"]),

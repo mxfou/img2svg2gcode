@@ -50,9 +50,12 @@ def image_de_depart(toile):
 
 def regrouper(donnees):
     """({image: [(toile, document)] de la plus ancienne à la plus récente},
-    [toiles sans image])."""
+    [toiles sans image]). Les toiles d'objets 3D ne sont ni regroupées ni
+    écartées : elles restent telles quelles."""
     groupes, sans_image = {}, []
     for ident in donnees.lister():
+        if donnees.objets3d.fiche(ident) is not None:
+            continue
         toile = donnees.lire(ident)
         _, image = image_de_depart(toile)
         if image is None or donnees.bibliotheque.fiche(image) is None:

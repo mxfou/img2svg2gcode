@@ -857,7 +857,7 @@ export class Editeur {
 // Réglages dont dépend l'affichage du nœud sur le plan (titre, vignette)
 // Nœud de départ d'une toile, par type : [identifiant du nœud, réglage de la
 // source] (moteur/toile.py, SOURCES)
-const SOURCES = { image: ["image", "image"] };
+const SOURCES = { image: ["image", "image"], objet3d: ["objet", "objet"] };
 
 function signalerRetirees(retirees) {
   if (retirees) {

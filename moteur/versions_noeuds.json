@@ -19,9 +19,17 @@
   "version": 3,
   "code": "627f0e050916c76a"
  },
+ "colorisation": {
+  "version": 1,
+  "code": "10be467dc4a75ed3"
+ },
  "deformation": {
   "version": 1,
   "code": "47ba78a25762795a"
+ },
+ "detourage": {
+  "version": 1,
+  "code": "42d560e8b938b085"
  },
  "fusionner_calques": {
   "version": 1,

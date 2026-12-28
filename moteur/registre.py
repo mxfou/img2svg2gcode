@@ -57,6 +57,17 @@ RETOUCHE_POINTS_MAX = 40000  # en tout : la toile entière reste sous 2 Mo
 RETOUCHE_EFFETS = ("effacer", "garder")
 RETOUCHE_FORMES = ("trait", "zone", "tout")
 RETOUCHE_CLES = {"effet", "forme", "calque", "taille", "points"}
+# Dessins peints dans la page, mêmes coordonnées et mêmes limites que la
+# retouche (voir moteur/noeuds/marques.py) : marques du détourage, taches de
+# la colorisation
+DESSINS = {
+    "retouche": {"mot": "retouche", "effets": RETOUCHE_EFFETS, "formes": RETOUCHE_FORMES, "cles": RETOUCHE_CLES},
+    "marques": {"mot": "marque", "effets": ("garder", "enlever", "gommer"), "formes": ("trait", "zone"),
+                "cles": {"effet", "forme", "taille", "points"}},
+    "taches": {"mot": "tache", "effets": ("couleur", "gommer"), "formes": ("trait", "zone"),
+               "cles": {"effet", "forme", "taille", "points", "couleur"}},
+}
+TACHES_COULEURS_MAX = 64
 
 
 def lire_groupes(texte):
@@ -133,7 +144,11 @@ class Reglage:
       `{"effet": "effacer" | "garder", "forme": "trait" | "zone" | "tout",
       "calque": nom du calque visé ("" : tous), "taille": diamètre (trait),
       "points": [x0, y0, x1, y1…] (trait : 1 point au moins, zone : 3)}`,
-      nombres entiers en `RETOUCHE_UNITE` de l'image.
+      nombres entiers en `RETOUCHE_UNITE` de l'image ;
+    - `marques` : comme `retouche`, sans calque ni « tout », l'effet
+      « garder », « enlever » ou « gommer » (une marque) ;
+    - `taches` : comme `marques`, l'effet « couleur » (avec `"couleur":
+      "#rrggbb"`, `TACHES_COULEURS_MAX` couleurs au plus) ou « gommer ».
     """
     cle: str
     libelle: str
@@ -203,36 +218,52 @@ class Reglage:
                 styles[nom] = propre
         return styles
 
-    def _retouche(self, valeur):
+    def _dessin(self, valeur):
+        """Opérations d'un dessin peint (`retouche`, `marques` ou `taches`)."""
+        sorte = DESSINS[self.type]
+        mot = sorte["mot"]
         if not isinstance(valeur, list) or len(valeur) > RETOUCHE_OPERATIONS_MAX:
-            raise self._erreur(f"liste de {RETOUCHE_OPERATIONS_MAX} retouches au plus attendue")
+            raise self._erreur(f"liste de {RETOUCHE_OPERATIONS_MAX} {mot}s au plus attendue")
         def entier(v, bas, haut):
             return isinstance(v, int) and not isinstance(v, bool) and bas <= v <= haut
 
-        operations, total = [], 0
+        operations, total, couleurs = [], 0, set()
         for k, operation in enumerate(valeur, 1):
-            if not isinstance(operation, dict) or not set(operation) <= RETOUCHE_CLES:
-                raise self._erreur(f"retouche {k} : effet, forme, calque, taille et points attendus")
-            effet, forme, calque = operation.get("effet"), operation.get("forme"), operation.get("calque", "")
-            if effet not in RETOUCHE_EFFETS or forme not in RETOUCHE_FORMES:
-                raise self._erreur(f"retouche {k} : effet ou forme inconnus")
-            if not isinstance(calque, str) or (calque and not MOTIF_NOM_CALQUE.match(calque)):
-                raise self._erreur(f"retouche {k} : nom de calque invalide")
-            propre = {"effet": effet, "forme": forme, "calque": calque}
+            if not isinstance(operation, dict) or not set(operation) <= sorte["cles"]:
+                raise self._erreur(f"{mot} {k} : {', '.join(sorted(sorte['cles']))} attendus")
+            effet, forme = operation.get("effet"), operation.get("forme")
+            if effet not in sorte["effets"] or forme not in sorte["formes"]:
+                raise self._erreur(f"{mot} {k} : effet ou forme inconnus")
+            propre = {"effet": effet, "forme": forme}
+            if "calque" in sorte["cles"]:
+                calque = operation.get("calque", "")
+                if not isinstance(calque, str) or (calque and not MOTIF_NOM_CALQUE.match(calque)):
+                    raise self._erreur(f"{mot} {k} : nom de calque invalide")
+                propre["calque"] = calque
+            if effet == "couleur":
+                couleur = operation.get("couleur")
+                if not isinstance(couleur, str) or not MOTIF_HEX.match(couleur):
+                    raise self._erreur(f"{mot} {k} : couleur #rrggbb attendue")
+                couleurs.add(couleur)
+                if len(couleurs) > TACHES_COULEURS_MAX:
+                    raise self._erreur(f"{TACHES_COULEURS_MAX} couleurs au plus")
+                propre["couleur"] = couleur
+            elif "couleur" in operation:
+                raise self._erreur(f"{mot} {k} : couleur inattendue")
             if forme != "tout":
                 points = operation.get("points")
                 minimum = 2 if forme == "trait" else 6
                 if (not isinstance(points, list) or len(points) < minimum or len(points) % 2
                         or not all(entier(v, -RETOUCHE_UNITE, 2 * RETOUCHE_UNITE) for v in points)):
-                    raise self._erreur(f"retouche {k} : points attendus, en entiers de {-RETOUCHE_UNITE} "
+                    raise self._erreur(f"{mot} {k} : points attendus, en entiers de {-RETOUCHE_UNITE} "
                                        f"à {2 * RETOUCHE_UNITE}")
                 total += len(points) // 2
                 if total > RETOUCHE_POINTS_MAX:
-                    raise self._erreur(f"retouche trop détaillée : {RETOUCHE_POINTS_MAX} points au plus en tout")
+                    raise self._erreur(f"{mot}s trop détaillées : {RETOUCHE_POINTS_MAX} points au plus en tout")
                 propre["points"] = list(points)
             if forme == "trait":
                 if not entier(operation.get("taille"), 1, RETOUCHE_UNITE):
-                    raise self._erreur(f"retouche {k} : taille de 1 à {RETOUCHE_UNITE} attendue")
+                    raise self._erreur(f"{mot} {k} : taille de 1 à {RETOUCHE_UNITE} attendue")
                 propre["taille"] = operation["taille"]
             operations.append(propre)
         return operations
@@ -311,8 +342,8 @@ class Reglage:
             return " ; ".join(", ".join(r.strip().replace(" ", "") for r in m.split(",")) for m in morceaux)
         if self.type == "styles":
             return self._styles(valeur)
-        if self.type == "retouche":
-            return self._retouche(valeur)
+        if self.type in DESSINS:
+            return self._dessin(valeur)
         if self.type == "rangs":
             if (not isinstance(valeur, str) or len(valeur) > 200 or not MOTIF_RANGS.match(valeur)
                     or not all(1 <= int(n) <= RANG_MAX for n in re.findall(r"\d+", valeur))):

@@ -115,8 +115,11 @@ function dessinModele(nom) {
 }
 
 // Modèle d'une nouvelle branche : "cmjn", "couleurs"… ou "perso:<id>" ; null
-// si annulé. `point` : le nœud sur lequel elle sera branchée (sinon l'image).
-export function choisirModele({ point = null } = {}) {
+// si annulé. `point` : le nœud sur lequel elle sera branchée (sinon le nœud de
+// départ) ; `types` : les types de données qu'il produit (seuls les modèles qui
+// en reçoivent un, ou rien, sont proposés).
+export function choisirModele({ point = null, types = null } = {}) {
+  const convient = (m) => !m.entree || !types || types.has(m.entree);
   const mesModeles = el("div", { class: "liste-modeles" }, el("p", { class: "discret" }, "chargement…"));
   let fond;
   const carte = (valeur, dessin, titre, description, actions = null) => el("div", { class: "carte-modele" },
@@ -124,12 +127,14 @@ export function choisirModele({ point = null } = {}) {
       el("span", { class: "texte-mode" }, el("strong", {}, titre), el("span", { class: "discret" }, description))),
     actions);
   const dessinerPerso = async () => {
-    const liste = await api("/api/modeles");
+    const tous = await api("/api/modeles");
+    const liste = tous.filter(convient);
     mesModeles.replaceChildren(...(liste.length ? liste.map((m) => carte(`perso:${m.id}`, "perso", m.titre,
       `${m.noeuds} nœud${m.noeuds > 1 ? "s" : ""}`, el("span", { class: "actions-modele" },
         el("button", { class: "petit", onclick: () => renommer(m) }, "Renommer"),
         el("button", { class: "petit danger", onclick: () => supprimer(m) }, "Supprimer"))))
-      : [el("p", { class: "discret" }, "Aucun pour l'instant. Pour en créer un : sélectionne des nœuds d'une toile "
+      : [el("p", { class: "discret" }, (tous.length ? "Aucun ne se branche sur ce nœud. " : "Aucun pour l'instant. ")
+                                      + "Pour en créer un : sélectionne des nœuds d'une toile "
                                       + "(ou un cadre), puis « Enregistrer comme modèle… ».")]));
   };
   const renommer = async (m) => {
@@ -147,9 +152,11 @@ export function choisirModele({ point = null } = {}) {
   };
   fond = fenetre("modeles", "Ajouter une branche",
     el("p", { class: "discret" }, point ? `Elle sera branchée sur le nœud « ${point} » (sélectionné).`
-                                        : "Elle sera branchée sur l'image de la toile."),
+                                        : "Elle sera branchée sur le nœud de départ de la toile."),
     el("h3", {}, "Modèles"),
-    el("div", { class: "liste-modeles" }, modeles().map((m) => carte(m.nom, m.nom, m.titre, m.description))),
+    modeles().some(convient)
+      ? el("div", { class: "liste-modeles" }, modeles().filter(convient).map((m) => carte(m.nom, m.nom, m.titre, m.description)))
+      : el("p", { class: "discret" }, "Aucun modèle intégré ne se branche sur ce nœud."),
     el("h3", {}, "Mes modèles"), mesModeles);
   dessinerPerso().catch((e) => mesModeles.replaceChildren(el("p", { class: "erreur" }, e.message)));
   return ouvrir(fond);

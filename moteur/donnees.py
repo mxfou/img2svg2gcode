@@ -156,7 +156,7 @@ class Donnees:
         fiche = self.bibliotheque.fiche(ident)
         if fiche is None:
             return toile
-        if not mt.est_image_principale(toile, mt.NOEUD_IMAGE, ident):
+        if not mt.est_noeud_de_depart(toile, mt.NOEUD_IMAGE, ident):
             raise ValueError("le nœud Image de la toile (son image de départ) ne peut être ni retiré ni changé")
         nom = toile["nom"].strip()
         if nom and nom != fiche.get("nom"):
@@ -206,7 +206,8 @@ class Donnees:
         return modele["titre"], mt.branche_depuis_ancien_modele(modele.get("toile") or {})
 
     def lister_modeles(self):
-        """[{id, titre, noeuds, cree, modifie}], par ordre alphabétique."""
+        """[{id, titre, noeuds, entree, cree, modifie}], par ordre alphabétique ;
+        `entree` : le type de données que le modèle reçoit (None sans entrée)."""
         liste = []
         for chemin in self.modeles.glob("*.json"):
             if not MOTIF_ID.match(chemin.stem):
@@ -216,8 +217,13 @@ class Donnees:
             except (OSError, ValueError):
                 continue
             contenu = modele.get("branche") or modele.get("toile") or {}
+            try:
+                branche = modele["branche"] if "branche" in modele else mt.branche_depuis_ancien_modele(contenu)
+                entree = mt.valider_branche(branche)[1]
+            except (ValueError, KeyError):
+                entree = None
             liste.append({"id": chemin.stem, "titre": modele.get("titre") or chemin.stem,
-                          "noeuds": len(contenu.get("noeuds", {})),
+                          "noeuds": len(contenu.get("noeuds", {})), "entree": entree,
                           "cree": modele.get("cree"), "modifie": modele.get("modifie")})
         return sorted(liste, key=lambda m: m["titre"].casefold())
 

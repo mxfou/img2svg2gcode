@@ -130,10 +130,17 @@ export class Editeur {
     this.menu.hidden = true;
   }
 
-  // Le nœud Image de l'image de la toile : ni supprimé, ni changé d'image
-  estImagePrincipale(id) {
+  // Le nœud de départ de la toile (le nœud Image de son image…) : ni
+  // supprimé, ni changé de source
+  estNoeudDeDepart(id) {
     const noeud = this.toile.noeuds[id];
-    return id === "image" && noeud?.type === "image" && noeud.reglages?.image === this.id;
+    const source = SOURCES[noeud?.type];
+    return !!source && id === source[0] && noeud.reglages?.[source[1]] === this.id;
+  }
+
+  // Identifiant du nœud de départ de la toile (null sans source)
+  noeudDeDepart() {
+    return Object.keys(this.toile.noeuds).find((id) => this.estNoeudDeDepart(id)) || null;
   }
 
   get actif() {
@@ -578,7 +585,7 @@ export class Editeur {
   }
 
   supprimerSelection() {
-    const cles = [...this.plan.selection].filter((c) => !(c.startsWith("noeud:") && this.estImagePrincipale(separer(c)[1])));
+    const cles = [...this.plan.selection].filter((c) => !(c.startsWith("noeud:") && this.estNoeudDeDepart(separer(c)[1])));
     if (cles.length < this.plan.selection.size) notifier("L'image de départ reste : c'est l'image de la toile.");
     if (!cles.length) return;
     let retirees = 0;
@@ -701,11 +708,15 @@ export class Editeur {
   }
 
   // --- branches et modèles ------------------------------------------------------------
-  // Une branche tirée d'un modèle, branchée sur le nœud sélectionné (sinon l'image)
+  // Une branche tirée d'un modèle, branchée sur le nœud sélectionné (sinon
+  // le nœud de départ) ; seuls les modèles qui reçoivent ce qu'il produit sont proposés
   async ajouterBranche({ surImage = false } = {}) {
     const noeuds = [...this.plan.selection].filter((c) => c.startsWith("noeud:")).map((c) => separer(c)[1]);
-    const point = !surImage && noeuds.length === 1 && !this.estImagePrincipale(noeuds[0]) ? noeuds[0] : null;
-    const modele = await choisirModele({ point: point && (this.toile.noeuds[point].titre || point) });
+    const point = !surImage && noeuds.length === 1 && !this.estNoeudDeDepart(noeuds[0]) ? noeuds[0] : null;
+    const attache = this.toile.noeuds[point || this.noeudDeDepart()];
+    const typeAttache = attache && typeNoeud(attache.type);
+    const types = typeAttache ? new Set(sortiesDuNoeud(typeAttache, attache, this.toile.noeuds).map((p) => p.type)) : null;
+    const modele = await choisirModele({ point: point && (this.toile.noeuds[point].titre || point), types });
     if (!modele) return;
     try {
       const reponse = await api(`/api/toiles/${this.id}/branche`, { methode: "POST",
@@ -747,7 +758,7 @@ export class Editeur {
   // modèle de branche, proposé par « ＋ Branche » sur toutes les toiles
   async enregistrerModele(cles = [...this.plan.selection], titreParDefaut = "") {
     const garder = (genre) => cles.filter((c) => c.startsWith(`${genre}:`)).map((c) => separer(c)[1]);
-    const noeuds = garder("noeud").filter((id) => !this.estImagePrincipale(id));
+    const noeuds = garder("noeud").filter((id) => !this.estNoeudDeDepart(id));
     const notes = garder("note");
     if (!noeuds.length) {
       notifier("Sélectionne d'abord les nœuds du modèle (Maj + clic, le mode sélection ⬚, ou un cadre).", true);
@@ -791,7 +802,7 @@ export class Editeur {
     if (genre === "lien") {
       item("Supprimer la flèche", () => this.supprimerSelection(), "danger");
     } else if (cle) {
-      const principal = genre === "noeud" && !multiple && this.estImagePrincipale(id);
+      const principal = genre === "noeud" && !multiple && this.estNoeudDeDepart(id);
       if (genre === "noeud" && !multiple && !principal) item("＋ Brancher une branche ici…", () => this.ajouterBranche());
       if (genre === "cadre" && !multiple) {
         item("Enregistrer la branche comme modèle…",
@@ -844,6 +855,10 @@ export class Editeur {
 }
 
 // Réglages dont dépend l'affichage du nœud sur le plan (titre, vignette)
+// Nœud de départ d'une toile, par type : [identifiant du nœud, réglage de la
+// source] (moteur/toile.py, SOURCES)
+const SOURCES = { image: ["image", "image"] };
+
 function signalerRetirees(retirees) {
   if (retirees) {
     notifier(retirees > 1 ? `${retirees} flèches retirées : leurs sorties n'existent plus`

@@ -217,6 +217,9 @@ def terminaux(toile):
 # (l'image, ou un autre nœud) : toutes du même type de données.
 
 NOEUD_IMAGE = "image"
+# Sources d'une toile : type de son nœud de départ → (identifiant de ce nœud,
+# réglage qui désigne la source). Une toile d'image part de son nœud Image.
+SOURCES = {"image": (NOEUD_IMAGE, "image")}
 TAILLE_NOEUD = (210, 170)          # taille indicative d'un nœud Image (plan.js)
 HAUTEUR_TITRE, HAUTEUR_PORT = 50, 28  # les autres : une ligne par entrée ou sortie
 MARGES_CADRE = (30, 60, 30, 30)    # gauche, haut, droite, bas (editeur.js, ajouterCadre)
@@ -232,10 +235,31 @@ def toile_d_image(image, nom=""):
     return valider(toile)[0]
 
 
-def est_image_principale(toile, ident, image):
-    """Le nœud `ident` est-il un nœud Image de l'image `image` (celle de la toile) ?"""
+def est_noeud_de_depart(toile, ident, source):
+    """Le nœud `ident` est-il un nœud de départ (Image…) de la source `source`
+    (celle de la toile) ?"""
     noeud = toile["noeuds"].get(ident)
-    return bool(noeud and noeud["type"] == "image" and image and noeud["reglages"].get("image") == image)
+    if not noeud or not source or noeud["type"] not in SOURCES:
+        return False
+    return noeud["reglages"].get(SOURCES[noeud["type"]][1]) == source
+
+
+def noeud_de_depart(toile):
+    """Identifiant du nœud de départ de la toile (son nœud Image…), sinon
+    celui d'une toile d'image."""
+    return next((ident for type_noeud, (ident, _) in SOURCES.items()
+                 if (toile["noeuds"].get(ident) or {}).get("type") == type_noeud), NOEUD_IMAGE)
+
+
+def source_de_la_toile(toile):
+    """(type du nœud de départ, source) de la toile : son nœud de départ, sinon
+    le premier nœud Image qui a une image ; (None, None) sans source."""
+    depart = toile["noeuds"].get(noeud_de_depart(toile))
+    noeuds = ([depart] if depart and depart["type"] in SOURCES else []) + list(toile["noeuds"].values())
+    for noeud in noeuds:
+        if noeud["type"] in SOURCES and noeud["reglages"].get(SOURCES[noeud["type"]][1]):
+            return noeud["type"], noeud["reglages"][SOURCES[noeud["type"]][1]]
+    return None, None
 
 
 def _identifiant_libre(base, pris):
@@ -366,10 +390,11 @@ def valider_branche(branche):
     return propre, (types.pop() if types else None)
 
 
-def ajouter_branche(toile, branche, point=NOEUD_IMAGE, titre="", reglages=None, cadre=True, strict=True):
+def ajouter_branche(toile, branche, point=None, titre="", reglages=None, cadre=True, strict=True):
     """
     Ajoute `branche` à `toile` (copie) : ses entrées branchées sur la première
-    sortie compatible du nœud `point`, ses nœuds placés sous le contenu
+    sortie compatible du nœud `point` (par défaut, le nœud de départ de la
+    toile), ses nœuds placés sous le contenu
     existant et entourés d'un cadre `titre` (rendu unique). `reglages`
     ({nœud du modèle: {clé: valeur}}) remplace des réglages du modèle.
 
@@ -377,6 +402,7 @@ def ajouter_branche(toile, branche, point=NOEUD_IMAGE, titre="", reglages=None, 
     """
     toile = copy.deepcopy(toile)
     branche, type_entree = valider_branche(branche)
+    point = point or noeud_de_depart(toile)
     lien = None
     if type_entree is not None:
         if point not in toile["noeuds"]:
@@ -384,7 +410,7 @@ def ajouter_branche(toile, branche, point=NOEUD_IMAGE, titre="", reglages=None, 
         sortie = next((p for p in sorties_du_noeud(toile["noeuds"], point) if p.type == type_entree), None)
         if sortie is None:
             raise ValueError(f"ce modèle reçoit des {registre.TYPES_DONNEES[type_entree]} : sélectionne un nœud "
-                             "qui en produit (ou aucun nœud pour le brancher sur l'image)")
+                             "qui en produit (ou aucun nœud pour le brancher sur le nœud de départ)")
         lien = {"noeud": point, "port": sortie.nom}
 
     pris, correspondance = set(toile["noeuds"]), {}
@@ -433,19 +459,19 @@ def ajouter_branche(toile, branche, point=NOEUD_IMAGE, titre="", reglages=None, 
     return valider(toile, strict=strict)[0], correspondance, ident_cadre
 
 
-def branche_depuis_selection(toile, noeuds, notes=(), image=None):
+def branche_depuis_selection(toile, noeuds, notes=(), source=None):
     """
     Branche faite des nœuds `noeuds` de `toile` (et des notes `notes`), avec
-    leurs réglages et les flèches entre eux. Les nœuds Image de l'image
-    `image` (celle de la toile) n'en font pas partie : les flèches qui en
+    leurs réglages et les flèches entre eux. Les nœuds de départ de la source
+    `source` (l'image de la toile…) n'en font pas partie : les flèches qui en
     partent, comme toutes celles venues de l'extérieur, deviennent l'entrée
     de la branche, et doivent donc toutes venir d'une même sortie.
     """
     toile = valider(toile, strict=False)[0]
     choisis = [i for i in dict.fromkeys(noeuds) if i in toile["noeuds"]
-               and not est_image_principale(toile, i, image)]
+               and not est_noeud_de_depart(toile, i, source)]
     if not choisis:
-        raise ValueError("sélectionne au moins un nœud (autre que l'image de la toile)")
+        raise ValueError("sélectionne au moins un nœud (autre que le nœud de départ de la toile)")
     garde, sources, entree, propres = set(choisis), set(), [], {}
     for ident in choisis:
         noeud = copy.deepcopy(toile["noeuds"][ident])
@@ -477,12 +503,14 @@ def branche_depuis_ancien_modele(toile):
 
 
 def modeles():
-    """[{nom, titre, description}] des modèles intégrés."""
+    """[{nom, titre, description, entree}] des modèles intégrés ; `entree` :
+    le type de données qu'ils reçoivent (None s'ils n'en reçoivent pas)."""
     liste = []
     for chemin in sorted(DOSSIER_MODELES.glob("*.json")):
         donnees = json.loads(chemin.read_text(encoding="utf-8"))
         liste.append({"nom": chemin.stem, "titre": donnees.get("titre", chemin.stem),
-                      "description": donnees.get("description", "")})
+                      "description": donnees.get("description", ""),
+                      "entree": valider_branche({k: donnees.get(k) for k in ("noeuds", "notes", "entree")})[1]})
     return liste
 
 

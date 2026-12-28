@@ -103,13 +103,13 @@ def test_branche_faite_d_une_selection(donnees):
     t = mt.instancier_modele("cmjn", image, "x", {"gravure": {"radius": 0.7}})
 
     # l'image (même sélectionnée) n'en fait pas partie : ses flèches deviennent l'entrée
-    branche = mt.branche_depuis_selection(t, ["image", "cmjn", "niveaux", "gravure"], image=image)
+    branche = mt.branche_depuis_selection(t, ["image", "cmjn", "niveaux", "gravure"], source=image)
     assert sorted(branche["noeuds"]) == ["cmjn", "gravure", "niveaux"]
     assert branche["entree"] == [{"noeud": "cmjn", "port": "image"}]
     assert branche["noeuds"]["gravure"]["reglages"]["radius"] == 0.7  # réglages gardés
 
     # branche partielle : son entrée est un tracé, à brancher sur un nœud qui en produit
-    partielle = mt.branche_depuis_selection(t, ["gcode", "rendu"], image=image)
+    partielle = mt.branche_depuis_selection(t, ["gcode", "rendu"], source=image)
     assert partielle["entree"] == [{"noeud": "gcode", "port": "traces"}]
     with pytest.raises(ValueError, match="tracés"):
         mt.ajouter_branche(t, partielle, "image", "partielle")
@@ -122,9 +122,9 @@ def test_branche_faite_d_une_selection(donnees):
     _, couleurs = mt.branche_integree("couleurs")
     t3 = mt.ajouter_branche(t, couleurs, "image", "Couleurs")[0]
     with pytest.raises(ValueError, match="plusieurs sorties extérieures"):
-        mt.branche_depuis_selection(t3, ["normalisation"], image=image)
+        mt.branche_depuis_selection(t3, ["normalisation"], source=image)
     with pytest.raises(ValueError, match="au moins un nœud"):
-        mt.branche_depuis_selection(t, ["image"], image=image)
+        mt.branche_depuis_selection(t, ["image"], source=image)
 
     # enregistrée comme modèle, puis ajoutée à une autre toile
     ident = donnees.enregistrer_modele(branche, "début CMJN")

@@ -431,6 +431,12 @@ class TypeNoeud:
             ports += [Port(f"{p.nom}{k}", p.type, f"{p.libelle} {k}", detail=True) for k in range(1, n + 1)]
         return ports
 
+    def fichiers_donnees(self, reglages, env):
+        """Fichiers du dossier des données (hors résultats) que lit un nœud de
+        ce type : envoyés avec lui quand il est calculé sur une autre machine
+        (l'image d'un nœud Image…)."""
+        return []
+
     def nombre_de_couleurs(self, reglages):
         """Nombre de couleurs de la palette que produit un nœud de ce type
         (None s'il n'en produit pas) : il fixe les sorties répétées des nœuds

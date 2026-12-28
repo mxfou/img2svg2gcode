@@ -92,7 +92,7 @@ function panneauToile(ed) {
     el("details", { class: "section aide" }, el("summary", {}, "Mode d'emploi"),
       el("ul", {},
         el("li", {}, "Ajouter une branche (CMJN, Couleurs, tes modèles) : bouton ＋ Branche. Elle se branche sur le "
-                    + "nœud sélectionné, sinon sur l'image, et arrive dans un cadre à son nom (repris dans le nom des G-code)."),
+                    + "nœud sélectionné, sinon sur le nœud de départ, et arrive dans un cadre à son nom (repris dans le nom des G-code)."),
         el("li", {}, "Créer un modèle : sélectionner des nœuds (ou un cadre), puis « Enregistrer comme modèle… » dans "
                     + "le menu."),
         el("li", {}, "Ajouter un nœud : bouton ＋, double-clic (ou double-toucher) sur le fond, touche A."),
@@ -107,7 +107,7 @@ function panneauToile(ed) {
 function panneauNoeud(ed, id) {
   const noeud = ed.toile.noeuds[id];
   const type = typeNoeud(noeud.type);
-  const principal = ed.estImagePrincipale(id);
+  const principal = ed.estNoeudDeDepart(id);
   if (!type) return el("div", { class: "panneau" }, poignee(ed), el("h2", {}, noeud.type),
     el("p", { class: "erreur" }, "Type de nœud inconnu de ce serveur."),
     el("button", { class: "danger", onclick: () => ed.supprimerSelection() }, "Supprimer"));
@@ -146,8 +146,9 @@ function panneauNoeud(ed, id) {
                      onclick: () => ed.executer(id, true) }, "⟳"),
       el("button", { onclick: () => ed.dupliquer() }, "Dupliquer"),
       principal ? null : el("button", { class: "danger", onclick: () => ed.supprimerSelection() }, "Supprimer")),
-    principal ? el("p", { class: "discret" }, "L'image de départ de la toile : elle reste, et ses branches en partent.")
-      : null,
+    principal ? el("p", { class: "discret" }, noeud.type === "image"
+      ? "L'image de départ de la toile : elle reste, et ses branches en partent."
+      : "Le nœud de départ de la toile : il reste, et ses branches en partent.") : null,
     type.description ? el("details", { class: "section" }, el("summary", {}, "À quoi sert ce nœud"),
       el("p", {}, type.description)) : null,
     el("label", { class: "reglage" }, "titre affiché", titre),

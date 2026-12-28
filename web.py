@@ -498,22 +498,20 @@ class Calculs:
 
     def _entrees(self, ident, toile, noeud, empreintes, lectures):
         """Fichiers et dossiers (relatifs au dossier des données) qu'il faut à
-        un nœud calculé ailleurs : son plan, les résultats qu'il lit et, pour
-        un nœud Image, son image de la bibliothèque."""
+        un nœud calculé ailleurs : son plan, les résultats qu'il lit et les
+        fichiers de données qu'il lit lui-même (l'image d'un nœud Image…)."""
         racine, dossier = self.donnees.racine, self.donnees.dossier_toile(ident)
         fichiers = [str((dossier / f".plan-{noeud}.json").relative_to(racine))]
         for liens in (toile["noeuds"][noeud].get("entrees") or {}).values():
             for lien in liens:
                 lecture = lectures.get(lien["noeud"]) or empreintes[lien["noeud"]]
                 fichiers.append(str((dossier / "resultats" / lien["noeud"] / lecture).relative_to(racine)))
-        if toile["noeuds"][noeud]["type"] == "image":
-            bibliotheque = self.donnees.bibliotheque
-            ident_image = toile["noeuds"][noeud]["reglages"].get("image")
-            fiche = bibliotheque.fiche(ident_image) if ident_image else None
-            if fiche:
-                for chemin in (bibliotheque.racine / "meta" / f"{ident_image}.json",
-                               bibliotheque.racine / "img" / f"{ident_image}.{fiche['ext']}"):
-                    fichiers.append(str(chemin.relative_to(racine)))
+        contenu = toile["noeuds"][noeud]
+        for chemin in registre.type_noeud(contenu["type"]).fichiers_donnees(contenu["reglages"], self.donnees.env):
+            chemin = Path(chemin).resolve()
+            if not chemin.is_relative_to(racine):
+                raise ValueError(f"fichier hors du dossier des données : {chemin.name}")
+            fichiers.append(str(chemin.relative_to(racine)))
         return fichiers
 
     async def _rapatrier(self, machine, ident, dossier, noeud, empreinte):
@@ -654,9 +652,8 @@ async def _corps_json(request, taille_max=64 * 1024):
 def _image_de_la_toile(toile):
     """Image de départ de la toile (celle de son nœud `image`, sinon du
     premier nœud Image qui en a une), ou None."""
-    principal = toile["noeuds"].get(mt.NOEUD_IMAGE)
-    noeuds = ([principal] if principal and principal["type"] == "image" else []) + list(toile["noeuds"].values())
-    return next((n["reglages"]["image"] for n in noeuds if n["type"] == "image" and n["reglages"].get("image")), None)
+    genre, source = mt.source_de_la_toile(toile)
+    return source if genre == "image" else None
 
 
 def resume_toile(donnees, calculs, ident):
@@ -880,7 +877,7 @@ async def route_branche(request):
             titre, branche = mt.branche_integree(modele)
         toile = corps.get("toile")
         toile = mt.valider(toile if toile is not None else donnees.lire(ident), strict=False)[0]
-        toile, correspondance, cadre = mt.ajouter_branche(toile, branche, corps.get("point") or mt.NOEUD_IMAGE,
+        toile, correspondance, cadre = mt.ajouter_branche(toile, branche, corps.get("point") or None,
                                                           titre, strict=False)
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
@@ -937,7 +934,7 @@ async def route_modele_enregistrer(request):
         raise HTTPException(400, "noeuds : liste d'identifiants attendue")
     try:
         toile = mt.valider(corps.get("toile"), strict=False)[0]
-        branche = mt.branche_depuis_selection(toile, noeuds, notes, image=_image_de_la_toile(toile))
+        branche = mt.branche_depuis_selection(toile, noeuds, notes, source=mt.source_de_la_toile(toile)[1])
         ident = await run_in_threadpool(donnees.enregistrer_modele, branche, corps.get("titre"),
                                         corps.get("remplacer") is True)
     except ModeleExistant as e:

@@ -30,6 +30,13 @@ class Image(TypeNoeud):
             raise ValueError("image introuvable dans la bibliothèque")
         return {"image": fiche["empreinte"], **versions("pillow")}
 
+    def fichiers_donnees(self, reglages, env):
+        fiche = env.bibliotheque.fiche(reglages["image"]) if reglages.get("image") else None
+        if not fiche:
+            return []
+        racine = env.bibliotheque.racine
+        return [racine / "meta" / f"{fiche['id']}.json", racine / "img" / f"{fiche['id']}.{fiche['ext']}"]
+
     def executer(self, ctx):
         chemin, _ = ctx.env.bibliotheque.chemin_image(ctx.reglages["image"])
         with Pil.open(chemin) as img:

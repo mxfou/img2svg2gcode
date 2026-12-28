@@ -334,7 +334,8 @@ def executer_noeud(toile, dossier_toile, env, ident, empreintes_plan, journal=pr
         except BaseException:
             resultats.abandonner(temporaire)
             raise
-    ctx = registre.Contexte(ident, type_noeud, noeud["reglages"], entrees, temporaire, env, journal)
+    ctx = registre.Contexte(ident, type_noeud, noeud["reglages"], entrees, temporaire, env, journal,
+                            mt.couleurs_recues(toile["noeuds"], noeud))
     ctx.confirmation = confirmation
     debut, chrono = _maintenant(), time.monotonic()
     # Le nœud travaille dans son dossier : un filtre G'MIC qui écrit un

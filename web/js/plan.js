@@ -205,7 +205,7 @@ export class Plan {
         el("span", { class: "noeud-indicateur", title: LIBELLES_ETAT[this.etats[id]?.garde && etat === "perime" ? "garde" : etat] })),
       el("div", { class: "noeud-ports" },
         el("div", { class: "ports-entree" }, type.entrees.map((p) => port("entree", p))),
-        el("div", { class: "ports-sortie" }, sortiesDuNoeud(type, noeud).map((p) => port("sortie", p)))),
+        el("div", { class: "ports-sortie" }, sortiesDuNoeud(type, noeud, this.toile.noeuds).map((p) => port("sortie", p)))),
       this.vignette(id, noeud, type),
       this.etats[id]?.etat === "incomplet" ? el("div", { class: "noeud-erreur" }, this.etats[id].erreur) : null,
     ].filter(Boolean));
@@ -214,6 +214,17 @@ export class Plan {
 
   // Petite image du résultat (ou de l'image choisie, pour un nœud Image)
   vignette(id, noeud, type) {
+    if (type.sorties[0]?.type === "palette") {
+      // ses couleurs (celles du réglage, sinon celles tirées de l'image au dernier calcul)
+      const couleurs = (noeud.reglages?.couleurs?.length ? noeud.reglages.couleurs
+        : this.etats[id]?.resultat?.sorties?.palette?.[0]?.meta?.couleurs) || [];
+      if (!couleurs.length) return null;
+      return el("div", { class: "noeud-vignette noeud-palette" }, couleurs.map((c) => {
+        const teinte = pastille(c.hex);
+        teinte.title = c.stylo ? `${c.stylo} (${c.hex})` : c.hex;
+        return teinte;
+      }));
+    }
     let source = null;
     let legende = "";
     if (noeud.type === "image" && noeud.reglages?.image) source = urlVignette(noeud.reglages.image);
@@ -227,7 +238,7 @@ export class Plan {
       // première sortie qui se montre en image (le G-code se montre par son tracé)
       for (const sortie of source ? [] : type.sorties) {
         const calques = resultat.sorties?.[sortie.nom] || [];
-        if (!calques.length || sortie.type === "gcode" || sortie.type === "taille") continue;
+        if (!calques.length || ["gcode", "taille", "palette"].includes(sortie.type)) continue;
         source = sortie.type === "traces" || sortie.type === "dessin"
           ? urlFichier(this.toileId, id, resultat.empreinte, calques[0].fichier)
           : urlMiniature(this.toileId, id, resultat.empreinte, calques[0].fichier, 240);

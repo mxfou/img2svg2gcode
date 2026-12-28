@@ -139,10 +139,11 @@ def _preparer_encre(args):
     places = traceur.placer(
         [(float(s.start.real), float(s.start.imag), float(s.end.real), float(s.end.imag)) for s in segments],
         float(resultat["attributs_svg"]["height"]), r["feuille"], r["orientation"], r["marge"])
-    # pas de « stylo » : la page du traceur cumule la longueur écrite par stylo,
-    # un nom d'encre généré (couleur1_1e1814) fausserait ces cumuls
+    # « stylo » seulement s'il est nommé (nœud Palette) : la page du traceur
+    # cumule la longueur écrite par stylo, un nom d'encre généré
+    # (couleur1_1e1814) fausserait ces cumuls
     texte, bilan = traceur.texte_gcode(places, resultat["meme_point_final"], r["z_leve"], r["z_pose"],
-                                       r["vitesse"], None, encre_.get("hex"))
+                                       r["vitesse"], encre_.get("stylo") or None, encre_.get("hex"))
     with open(os.path.join(dossier, f"{nom}.gcode"), "w", encoding="utf-8") as f:
         f.write(texte)
     print(f"gcode : {nom} → terminé")
@@ -190,7 +191,8 @@ class GCode(TypeNoeud):
                    "déplacements à vide, joint les traits presque bout à bout pour lever moins souvent le "
                    "stylo et écrit un G-code par encre, « prêt » pour le traceur n°5 : le dessin part du "
                    "coin bas gauche de la feuille (calée au coin de la machine), à la marge choisie, avec "
-                   "son bilan (longueurs, durée) en tête du fichier.")
+                   "son bilan (longueurs, durée) et le nom du stylo (donné par un nœud Palette) en tête "
+                   "du fichier.")
     entrees = (Port("traces", "traces", "tracés"),
                Port("taille", "taille", "taille du dessin", multiple=False, optionnel=True))
     sorties = (Port("gcode", "gcode", "G-code"), Port("traces", "traces", "tracés en mm"))

@@ -229,11 +229,24 @@ export async function ouvrirDetourage(ed, id) {
 // --- colorisation ------------------------------------------------------------------
 let couleurRetenue = "#d8322a";   // couleur du pinceau, d'une ouverture à l'autre
 
+// Couleurs [{hex, stylo}] du nœud Palette branché sur la colorisation : celles
+// de son réglage, sinon celles tirées de l'image à son dernier calcul ([] s'il
+// n'est pas calculé) ; null sans palette branchée
+function paletteProposee(ed, id) {
+  const lien = ed.toile.noeuds[id]?.entrees?.palette?.[0];
+  if (!lien) return null;
+  const source = ed.toile.noeuds[lien.noeud];
+  if (source?.reglages?.couleurs?.length) return source.reglages.couleurs;
+  return ed.etats[lien.noeud]?.resultat?.sorties?.[lien.port]?.[0]?.meta?.couleurs || [];
+}
+
 export async function ouvrirColorisation(ed, id) {
   const recus = verifierEntree(ed, id, "colorier");
   if (!recus) return;
   const operations = () => ed.toile.noeuds[id]?.reglages?.taches || [];
   const mode = ed.toile.noeuds[id]?.reglages?.entree === "photo" ? "photo" : "trait";
+  const proposees = paletteProposee(ed, id);
+  if (proposees?.length && !proposees.some((c) => c.hex === couleurRetenue)) couleurRetenue = proposees[0].hex;
   let couleur = couleurRetenue;
   let voirApercu = true, voirTaches = true;
   let b = null, teinte = null, etiquettesApercu = null, palette = [], calcul = null, peinture = null;
@@ -248,12 +261,21 @@ export async function ouvrirColorisation(ed, id) {
     if (choisirPinceau && !["pinceau", "lasso"].includes(peinture.outil)) peinture.choisirOutil("pinceau");
     peinture.dessinerEcran();
   };
+  // les couleurs de la palette branchée d'abord, puis les autres déjà posées
   const majNuancier = () => {
-    const couleurs = couleursDesTaches(operations());
-    nuancier.replaceChildren(...couleurs.map((c) => el("button", {
-      class: `pastille-bouton${c === couleur ? " choisie" : ""}`, title: c, style: `background:${c}`,
-      "aria-label": `couleur ${c}`, onclick: () => changerCouleur(c),
-    })));
+    const bouton = (c, stylo = "") => el("button", {
+      class: `pastille-bouton${c === couleur ? " choisie" : ""}`, title: stylo ? `${stylo} (${c})` : c,
+      style: `background:${c}`, "aria-label": `couleur ${stylo || c}`, onclick: () => changerCouleur(c),
+    });
+    const dansLaPalette = new Set((proposees || []).map((c) => c.hex));
+    const autres = couleursDesTaches(operations()).filter((c) => !dansLaPalette.has(c));
+    nuancier.replaceChildren(...[
+      ...(proposees || []).map((c) => bouton(c.hex, c.stylo)),
+      proposees?.length && autres.length ? el("span", { class: "separation-nuancier", "aria-hidden": "true" }) : null,
+      ...autres.map((c) => bouton(c)),
+      proposees && !proposees.length
+        ? el("small", { class: "discret" }, "calcule la palette branchée pour voir ses couleurs") : null,
+    ].filter(Boolean));
   };
 
   return ouvrirPeinture(ed, id, {

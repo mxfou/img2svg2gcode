@@ -33,6 +33,7 @@ TYPES_DONNEES = {
     "gcode": "G-code",
     "taille": "taille du dessin",
     "dessin": "dessin SVG en mm (à télécharger)",
+    "palette": "palette de couleurs",
 }
 MOTIF_NOM_CALQUE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MOTIF_HEX = re.compile(r"^#[0-9a-f]{6}$")
@@ -41,6 +42,10 @@ MOTIF_ID_IMAGE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
 # ($, {…}), échappements et retours à la ligne.
 MOTIF_TEXTE_INTERDIT = re.compile(r'["$\\{}\x00-\x1f]')
 COULEURS_MAX = 12
+# Nom d'un stylo (« Stabilo bleu 41 ») : il va dans l'en-tête du G-code, et la
+# page du traceur en garde 60 caractères au plus
+STYLO_MAX = 60
+MOTIF_STYLO_INTERDIT = re.compile(r"[\x00-\x1f\x7f]")
 # Identifiant d'un modèle Venice, d'un format (« 16:9 », « 1024x1024 »)…
 MOTIF_IDENTIFIANT = re.compile(r"^[A-Za-z0-9._:/+-]{0,100}$")
 CONSIGNE_MAX = 4000
@@ -106,7 +111,9 @@ class Port:
     detail: bool = False
     # Sortie répétée : une sortie de détail par calque, nommées `nom1`,
     # `nom2`…, autant que d'éléments dans le réglage liste `repetition[0]` ou,
-    # s'il est vide, que la valeur du réglage `repetition[1]`.
+    # s'il est vide, que la valeur du réglage `repetition[1]` ; avec une
+    # entrée `repetition[2]` branchée, autant que de couleurs de la palette
+    # qu'elle reçoit (voir `moteur.toile.couleurs_recues`).
     repetition: tuple = ()
 
     def en_json(self):
@@ -116,6 +123,8 @@ class Port:
             donnees["detail"] = True
         if self.repetition:
             donnees["repetition"] = {"liste": self.repetition[0], "nombre": self.repetition[1]}
+            if len(self.repetition) > 2:
+                donnees["repetition"]["entree"] = self.repetition[2]
         return donnees
 
 
@@ -133,6 +142,8 @@ class Reglage:
     - `texte` : sans guillemets, `$`, accolades ni retour à la ligne ;
     - `commande` : commande G'MIC libre (4000 caractères au plus) ;
     - `palette` : liste de couleurs "#rrggbb" (vide : automatique) ;
+    - `stylos` : liste de couleurs `{"hex": "#rrggbb", "stylo": "nom du
+      stylo"}` (nom facultatif, `STYLO_MAX` caractères), toutes différentes ;
     - `image` : identifiant d'une image de la bibliothèque ;
     - `rangs` : rangs de calques, « 1 », « 2, 4-6 »… (voir `lire_rangs`) ;
     - `groupes` : groupes de rangs séparés par « ; », « 1, 3 ; 2, 4-5 » (vide : aucun) ;
@@ -191,6 +202,29 @@ class Reglage:
         if self.max is not None and valeur > self.max:
             raise self._erreur(f"au plus {self.max:g}")
         return valeur
+
+    def _stylos(self, valeur):
+        if not isinstance(valeur, list) or len(valeur) > COULEURS_MAX:
+            raise self._erreur(f"liste de {COULEURS_MAX} couleurs au plus attendue")
+        couleurs, vues = [], set()
+        for element in valeur:
+            if not isinstance(element, dict) or set(element) - {"hex", "stylo"}:
+                raise self._erreur("couleurs {hex, stylo} attendues")
+            hexa = element.get("hex")
+            hexa = hexa.lower() if isinstance(hexa, str) else hexa
+            if not isinstance(hexa, str) or not MOTIF_HEX.match(hexa):
+                raise self._erreur("couleurs au format #rrggbb attendues")
+            if hexa in vues:
+                raise self._erreur(f"{hexa} est deux fois dans la palette")
+            vues.add(hexa)
+            stylo = element.get("stylo", "")
+            if not isinstance(stylo, str) or MOTIF_STYLO_INTERDIT.search(stylo):
+                raise self._erreur("nom de stylo sur une ligne attendu")
+            stylo = " ".join(stylo.split())
+            if len(stylo) > STYLO_MAX:
+                raise self._erreur(f"nom de stylo de {STYLO_MAX} caractères au plus : « {stylo[:20]}… »")
+            couleurs.append({"hex": hexa, "stylo": stylo})
+        return couleurs
 
     def _styles(self, valeur):
         if not isinstance(valeur, dict) or len(valeur) > STYLES_MAX:
@@ -312,6 +346,8 @@ class Reglage:
             if not all(isinstance(v, str) and MOTIF_HEX.match(v) for v in valeur):
                 raise self._erreur("couleurs au format #rrggbb attendues")
             return valeur
+        if self.type == "stylos":
+            return self._stylos(valeur)
         if self.type == "image":
             if not isinstance(valeur, str) or (valeur and not MOTIF_ID_IMAGE.match(valeur)):
                 raise self._erreur("identifiant d'image de la bibliothèque attendu")
@@ -378,18 +414,28 @@ class TypeNoeud:
     def reglage(self, cle):
         return next((r for r in self.reglages if r.cle == cle), None)
 
-    def sorties_du_noeud(self, reglages):
+    def sorties_du_noeud(self, reglages, recus=None):
         """Sorties d'un nœud de ce type selon ses réglages (validés) : chaque
-        sortie répétée devient `nom1`, `nom2`… (voir `Port.repetition`)."""
+        sortie répétée devient `nom1`, `nom2`… (voir `Port.repetition`).
+        `recus` : {entrée: nombre de couleurs de la palette branchée}."""
         ports = []
         for p in self.sorties:
             if not p.repetition:
                 ports.append(p)
                 continue
-            liste, nombre = p.repetition
-            n = len(reglages.get(liste) or []) or int(reglages.get(nombre) or 0)
+            liste, nombre, *entree = p.repetition
+            if entree and entree[0] in (recus or {}):
+                n = recus[entree[0]]
+            else:
+                n = len(reglages.get(liste) or []) or int(reglages.get(nombre) or 0)
             ports += [Port(f"{p.nom}{k}", p.type, f"{p.libelle} {k}", detail=True) for k in range(1, n + 1)]
         return ports
+
+    def nombre_de_couleurs(self, reglages):
+        """Nombre de couleurs de la palette que produit un nœud de ce type
+        (None s'il n'en produit pas) : il fixe les sorties répétées des nœuds
+        qui la reçoivent."""
+        return None
 
     def reglages_par_defaut(self):
         return {r.cle: r.defaut for r in self.reglages}
@@ -436,7 +482,7 @@ class Contexte:
     ses entrées (avec leur chemin), son dossier de sortie, et de quoi
     déclarer ses calques produits."""
 
-    def __init__(self, noeud, type_noeud, reglages, entrees, dossier, env=None, journal=print):
+    def __init__(self, noeud, type_noeud, reglages, entrees, dossier, env=None, journal=print, recus=None):
         self.noeud = noeud
         self.type = type_noeud
         self.reglages = reglages
@@ -444,7 +490,7 @@ class Contexte:
         self.dossier = Path(dossier)
         self.env = env
         self._journal = journal
-        self.sorties = {p.nom: [] for p in type_noeud.sorties_du_noeud(reglages)}
+        self.sorties = {p.nom: [] for p in type_noeud.sorties_du_noeud(reglages, recus)}
         self.infos = {}
         self.avertissements = []
         self.confirmation = None  # nœud payant : {"reglages": empreinte, "plafond": dollars}

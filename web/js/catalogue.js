@@ -24,21 +24,35 @@ export function valeurReglage(noeud, reglage) {
   return valeur === undefined ? reglage.defaut : valeur;
 }
 
+function valeurDe(type, noeud, cle) {
+  const reglage = type.reglages.find((r) => r.cle === cle);
+  return reglage ? valeurReglage(noeud, reglage) : undefined;
+}
+
+// Nombre de couleurs de la palette que produit un nœud (null s'il n'en
+// produit pas) : ses couleurs, ou le nombre à tirer de l'image
+export function nombreDeCouleurs(noeud) {
+  const type = noeud && typeNoeud(noeud.type);
+  if (!type || type.sorties[0]?.type !== "palette") return null;
+  return (valeurDe(type, noeud, "couleurs") || []).length || Number(valeurDe(type, noeud, "nombre")) || 0;
+}
+
 // Sorties d'un nœud selon ses réglages : une sortie répétée devient nom1,
 // nom2…, une par élément du réglage liste (la palette) ou, s'il est vide,
-// selon le réglage nombre (comme TypeNoeud.sorties_du_noeud côté serveur).
-export function sortiesDuNoeud(type, noeud) {
-  const valeur = (cle) => {
-    const reglage = type.reglages.find((r) => r.cle === cle);
-    return reglage ? valeurReglage(noeud, reglage) : undefined;
-  };
+// selon le réglage nombre ; avec une palette branchée sur son entrée
+// `repetition.entree`, une par couleur de cette palette (`noeuds` : ceux de
+// la toile). Comme TypeNoeud.sorties_du_noeud côté serveur.
+export function sortiesDuNoeud(type, noeud, noeuds = {}) {
   const sorties = [];
   for (const p of type.sorties) {
     if (!p.repetition) {
       sorties.push(p);
       continue;
     }
-    const n = (valeur(p.repetition.liste) || []).length || Number(valeur(p.repetition.nombre)) || 0;
+    const lien = p.repetition.entree ? noeud.entrees?.[p.repetition.entree]?.[0] : null;
+    const recus = lien ? nombreDeCouleurs(noeuds[lien.noeud]) : null;
+    const n = recus ?? ((valeurDe(type, noeud, p.repetition.liste) || []).length
+      || Number(valeurDe(type, noeud, p.repetition.nombre)) || 0);
     for (let k = 1; k <= n; k++) {
       sorties.push({ nom: `${p.nom}${k}`, type: p.type, libelle: `${p.libelle} ${k}`, detail: true });
     }

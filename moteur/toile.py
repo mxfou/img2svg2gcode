@@ -105,7 +105,9 @@ def valider(toile, strict=True):
             propre_noeud["titre"] = _texte(noeud["titre"], f"nœud {ident} : titre", 80)
         propre["noeuds"][ident] = propre_noeud
 
-    # Flèches : chaque entrée reçoit des sorties de type compatible
+    # Flèches : chaque entrée reçoit des sorties de type compatible ; les
+    # sorties d'un nœud peuvent dépendre de la palette qu'il reçoit
+    vue = {i: {**n, "entrees": noeuds[i].get("entrees") or {}} for i, n in propre["noeuds"].items()}
     for ident, noeud in noeuds.items():
         type_noeud = registre.type_noeud(noeud["type"])
         ports = {p.nom: p for p in type_noeud.entrees}
@@ -125,10 +127,7 @@ def valider(toile, strict=True):
             for lien in liens:
                 if not isinstance(lien, dict) or lien.get("noeud") not in propre["noeuds"]:
                     raise ValueError(f"nœud {ident} : flèche depuis un nœud inconnu")
-                noeud_source = propre["noeuds"][lien["noeud"]]
-                source = registre.type_noeud(noeud_source["type"])
-                sortie = next((p for p in source.sorties_du_noeud(noeud_source["reglages"])
-                               if p.nom == lien.get("port")), None)
+                sortie = next((p for p in sorties_du_noeud(vue, lien["noeud"]) if p.nom == lien.get("port")), None)
                 if sortie is None:
                     # une sortie répétée disparaît quand on réduit le nombre de couleurs
                     message = f"nœud {ident} : sortie inconnue {lien.get('port')!r} du nœud {lien['noeud']}"
@@ -256,6 +255,33 @@ def _titre_libre(titre, pris):
     return propre
 
 
+def couleurs_recues(noeuds, noeud):
+    """{entrée: nombre de couleurs} des palettes branchées sur les entrées qui
+    fixent le nombre des sorties répétées d'un nœud (la Séparation en couleurs
+    a une sortie par couleur de la palette reçue). `noeuds` : ceux de la
+    toile, réglages validés."""
+    recus = {}
+    for p in registre.type_noeud(noeud["type"]).sorties:
+        if len(p.repetition) < 3:
+            continue
+        liens = (noeud.get("entrees") or {}).get(p.repetition[2])
+        if not isinstance(liens, list) or not liens or not isinstance(liens[0], dict):
+            continue
+        source = noeuds.get(liens[0].get("noeud"))
+        if source is not None:
+            n = registre.type_noeud(source["type"]).nombre_de_couleurs(source.get("reglages") or {})
+            if n is not None:
+                recus[p.repetition[2]] = n
+    return recus
+
+
+def sorties_du_noeud(noeuds, ident):
+    """Sorties du nœud `ident` de la toile (voir `TypeNoeud.sorties_du_noeud`)."""
+    noeud = noeuds[ident]
+    return registre.type_noeud(noeud["type"]).sorties_du_noeud(noeud.get("reglages") or {},
+                                                               couleurs_recues(noeuds, noeud))
+
+
 def taille_noeud(noeud):
     """(largeur, hauteur) approchée d'un nœud tel que la page le dessine."""
     if noeud["type"] == "image":
@@ -355,9 +381,7 @@ def ajouter_branche(toile, branche, point=NOEUD_IMAGE, titre="", reglages=None, 
     if type_entree is not None:
         if point not in toile["noeuds"]:
             raise ValueError("choisis le nœud sur lequel brancher la branche")
-        source = toile["noeuds"][point]
-        sortie = next((p for p in registre.type_noeud(source["type"]).sorties_du_noeud(source["reglages"])
-                       if p.type == type_entree), None)
+        sortie = next((p for p in sorties_du_noeud(toile["noeuds"], point) if p.type == type_entree), None)
         if sortie is None:
             raise ValueError(f"ce modèle reçoit des {registre.TYPES_DONNEES[type_entree]} : sélectionne un nœud "
                              "qui en produit (ou aucun nœud pour le brancher sur l'image)")

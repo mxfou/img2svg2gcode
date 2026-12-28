@@ -70,7 +70,7 @@ from starlette.staticfiles import StaticFiles
 import img_process as ip
 from moteur import execution, ordonnanceur, registre, traceur
 from moteur import toile as mt
-from moteur.donnees import TOILE_GENERATION, ConflitRevision, Donnees, ModeleExistant
+from moteur.donnees import TOILE_GENERATION, ConflitRevision, Donnees, ModeleExistant, PaletteExistante
 from moteur.lanceur import Lanceur, LanceurIndisponible
 from moteur.machines import ErreurMachine, Machines, machine_preferee
 from moteur.resultats import Resultats
@@ -970,6 +970,49 @@ async def route_modele_supprimer(request):
     return Response(status_code=204)
 
 
+async def route_palettes(request):
+    """« Mes palettes » : [{id, titre, couleurs, cree, modifie}]."""
+    return JSONResponse(await run_in_threadpool(request.app.state.donnees.lister_palettes))
+
+
+async def route_palette_enregistrer(request):
+    """{"titre": "…", "couleurs": [{hex, stylo}…], "remplacer": false} : 201
+    {"id"} ; 409 {"erreur", "id"} si une palette porte déjà ce nom et
+    `remplacer` est faux."""
+    corps = await _corps_json(request)
+    try:
+        ident = await run_in_threadpool(request.app.state.donnees.enregistrer_palette, corps.get("couleurs"),
+                                        corps.get("titre"), corps.get("remplacer") is True)
+    except PaletteExistante as e:
+        return JSONResponse({"erreur": str(e), "id": e.ident}, status_code=409)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return JSONResponse({"id": ident}, status_code=201)
+
+
+async def route_palette_renommer(request):
+    """{"titre": "…"} ; 409 si une autre palette porte déjà ce nom."""
+    corps = await _corps_json(request)
+    try:
+        await run_in_threadpool(request.app.state.donnees.renommer_palette, request.path_params["palette"],
+                                corps.get("titre"))
+    except KeyError:
+        raise HTTPException(404, "palette inconnue") from None
+    except PaletteExistante as e:
+        return JSONResponse({"erreur": str(e), "id": e.ident}, status_code=409)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return Response(status_code=204)
+
+
+async def route_palette_supprimer(request):
+    try:
+        await run_in_threadpool(request.app.state.donnees.supprimer_palette, request.path_params["palette"])
+    except KeyError:
+        raise HTTPException(404, "palette inconnue") from None
+    return Response(status_code=204)
+
+
 async def route_toile_supprimer(request):
     donnees, calculs = request.app.state.donnees, request.app.state.calculs
     ident = _ident(request)
@@ -1418,6 +1461,10 @@ def creer_app(dossier_donnees=None, local=False, hotes=None, venice=None):
         Route("/api/modeles", route_modele_enregistrer, methods=["POST"]),
         Route("/api/modeles/{modele:str}", route_modele_renommer, methods=["PUT"]),
         Route("/api/modeles/{modele:str}", route_modele_supprimer, methods=["DELETE"]),
+        Route("/api/palettes", route_palettes, methods=["GET"]),
+        Route("/api/palettes", route_palette_enregistrer, methods=["POST"]),
+        Route("/api/palettes/{palette:str}", route_palette_renommer, methods=["PUT"]),
+        Route("/api/palettes/{palette:str}", route_palette_supprimer, methods=["DELETE"]),
         Route("/api/venice", route_venice),
         Route("/api/venice/compte", route_venice_compte),
         Route(f"/api/toiles/{t}/executer", route_executer, methods=["POST"]),

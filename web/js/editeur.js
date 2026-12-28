@@ -7,7 +7,7 @@
 
 import { $, el, notifier, dialogue, lireStockage, ecrireStockage, LIBELLES_EXECUTION, EXECUTION_ACTIVE } from "./outils.js";
 import { api } from "./api.js";
-import { typeNoeud, sortiesDuNoeud, reglagesDesSorties } from "./catalogue.js";
+import { typeNoeud, sortiesDuNoeud, reglagesDesSorties, nombreDeCouleurs } from "./catalogue.js";
 import { Plan, cleLien } from "./plan.js";
 import { choisirType, choisirModele, demanderNomModele } from "./fenetres.js";
 import { contenuInspecteur, resultatsNoeud, badgeEtatNoeud } from "./inspecteur.js";
@@ -459,13 +459,14 @@ export class Editeur {
     this.modifier((toile) => {
       toile.noeuds[id] = { type: ident, position: [Math.round(position.x), Math.round(position.y)], reglages: {}, entrees: {} };
       if (connexion) {
-        const sorties = sortiesDuNoeud(type, toile.noeuds[id]);
+        const sorties = sortiesDuNoeud(type, toile.noeuds[id], toile.noeuds);
         const autre = (connexion.cote === "sortie" ? type.entrees : sorties).find((p) => p.type === connexion.type);
         if (autre && connexion.cote === "sortie") {
           toile.noeuds[id].entrees[autre.nom] = [{ noeud: connexion.noeud, port: connexion.port }];
         } else if (autre) {
           this.brancher(toile, { noeud: id, port: autre.nom }, { noeud: connexion.noeud, port: connexion.port });
         }
+        this.retirerFlechesOrphelines(toile);
       }
     });
     this.plan.annulerConnexion();
@@ -503,10 +504,13 @@ export class Editeur {
       notifier("Cette flèche existe déjà");
       return;
     }
+    let retirees = 0;
     this.modifier((toile) => {
       toile.noeuds[entree.noeud].entrees = toile.noeuds[entree.noeud].entrees || {};
       this.brancher(toile, sortie, entree);
+      retirees = this.retirerFlechesOrphelines(toile);  // une palette branchée change les sorties
     });
+    signalerRetirees(retirees);
   }
 
   deplacer(positions) {
@@ -529,16 +533,15 @@ export class Editeur {
 
   changerReglage(id, cle, valeur) {
     const type = typeNoeud(this.toile.noeuds[id].type);
-    const sorties = !!type && reglagesDesSorties(type).has(cle);  // nombre de couleurs, palette…
+    // nombre de couleurs, palette… : les sorties de ce nœud, ou celles des
+    // nœuds qui reçoivent sa palette, en dépendent
+    const sorties = !!type && (reglagesDesSorties(type).has(cle) || nombreDeCouleurs(this.toile.noeuds[id]) !== null);
     let retirees = 0;
     this.modifier((toile) => {
       toile.noeuds[id].reglages = { ...toile.noeuds[id].reglages, [cle]: valeur };
-      if (sorties) retirees = this.retirerFlechesOrphelines(toile, id);
+      if (sorties) retirees = this.retirerFlechesOrphelines(toile);
     }, { fusion: `${id}.${cle}`, redessiner: noeudAffichageDepend(cle) || sorties });
-    if (retirees) {
-      notifier(retirees > 1 ? `${retirees} flèches retirées : leurs sorties n'existent plus`
-                            : "1 flèche retirée : sa sortie n'existe plus");
-    }
+    signalerRetirees(retirees);
   }
 
   // Plusieurs réglages à la fois (nœud Venice : changer de modèle remet ses formats par défaut)
@@ -548,13 +551,25 @@ export class Editeur {
     }, { fusion: `${id}.${Object.keys(valeurs).join(",")}`, redessiner: false });
   }
 
-  // Retire les flèches qui partent d'une sortie disparue du nœud `id`
-  retirerFlechesOrphelines(toile, id) {
-    const noms = new Set(sortiesDuNoeud(typeNoeud(toile.noeuds[id].type), toile.noeuds[id]).map((p) => p.nom));
+  signalerRetirees(retirees) {
+    signalerRetirees(retirees);
+  }
+
+  // Retire les flèches qui partent d'une sortie disparue (moins de couleurs,
+  // une palette débranchée…) ; retourne leur nombre
+  retirerFlechesOrphelines(toile) {
+    const noms = {};
+    const sorties = (id) => {
+      const noeud = toile.noeuds[id];
+      const type = noeud && typeNoeud(noeud.type);
+      noms[id] ??= new Set(type ? sortiesDuNoeud(type, noeud, toile.noeuds).map((p) => p.nom) : []);
+      return noms[id];
+    };
     let retirees = 0;
     for (const noeud of Object.values(toile.noeuds)) {
       for (const [port, liens] of Object.entries(noeud.entrees || {})) {
-        const gardes = liens.filter((l) => l.noeud !== id || noms.has(l.port));
+        const gardes = liens.filter((l) => !toile.noeuds[l.noeud] || !typeNoeud(toile.noeuds[l.noeud].type)
+          || sorties(l.noeud).has(l.port));
         retirees += liens.length - gardes.length;
         noeud.entrees[port] = gardes;
       }
@@ -566,6 +581,7 @@ export class Editeur {
     const cles = [...this.plan.selection].filter((c) => !(c.startsWith("noeud:") && this.estImagePrincipale(separer(c)[1])));
     if (cles.length < this.plan.selection.size) notifier("L'image de départ reste : c'est l'image de la toile.");
     if (!cles.length) return;
+    let retirees = 0;
     this.modifier((toile) => {
       for (const cle of cles) {
         const [genre, id] = separer(cle);
@@ -584,7 +600,9 @@ export class Editeur {
           noeud.entrees[port] = liens.filter((l) => l.noeud in toile.noeuds);
         }
       }
+      retirees = this.retirerFlechesOrphelines(toile);  // une palette débranchée change les sorties
     });
+    signalerRetirees(retirees);
     this.plan.selectionner([]);
   }
 
@@ -826,6 +844,13 @@ export class Editeur {
 }
 
 // Réglages dont dépend l'affichage du nœud sur le plan (titre, vignette)
+function signalerRetirees(retirees) {
+  if (retirees) {
+    notifier(retirees > 1 ? `${retirees} flèches retirées : leurs sorties n'existent plus`
+                          : "1 flèche retirée : sa sortie n'existe plus");
+  }
+}
+
 function noeudAffichageDepend(cle) {
   return cle === "image";
 }

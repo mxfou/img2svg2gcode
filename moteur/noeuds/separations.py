@@ -8,8 +8,8 @@ import shutil
 
 import img_process as ip
 from moteur.execution import versions
-from moteur.noeuds.outils import executer_en_parallele, executer_gmic, q, versions_gmic
-from moteur.registre import Port, Reglage, TypeNoeud, enregistrer
+from moteur.noeuds.outils import executer_en_parallele, executer_gmic, meta_encre, palette_recue, q, versions_gmic
+from moteur.registre import COULEURS_MAX, Port, Reglage, TypeNoeud, enregistrer
 
 # Encres du mode CMJN, dans l'ordre des canaux de `rgb2cmyk`, avec leur
 # couleur d'affichage (celle du rendu)
@@ -139,22 +139,24 @@ class SeparationCouleurs(TypeNoeud):
     titre = "Séparation en couleurs"
     categorie = "Séparation"
     description = ("Découpe l'image en aplats d'une palette de stylos, trouvée automatiquement "
-                   "(k-means) ou imposée : une carte de densité par couleur, le papier n'est pas tracé. "
+                   "(k-means) ou imposée, par son réglage ou par un nœud Palette branché (avec le nom de "
+                   "chaque stylo) : une carte de densité par couleur, le papier n'est pas tracé. "
                    "Agrandir l'image donne des hachures plus fines et plus nombreuses.")
-    entrees = (Port("image", "images", "image", multiple=False),)
+    entrees = (Port("image", "images", "image", multiple=False),
+               Port("palette", "palette", "palette", multiple=False, optionnel=True))
     sorties = (Port("couleurs", "images", "couleurs"),
                # couleur1, couleur2… : une sortie par couleur de la palette
-               Port("couleur", "images", "couleur", detail=True, repetition=("palette", "nombre")),
+               Port("couleur", "images", "couleur", detail=True, repetition=("palette", "nombre", "palette")),
                Port("luminosite", "luminosite", "luminosité"),
                Port("aplats", "images", "aplats"))
     reglages = (
-        Reglage("palette", "palette (vide : trouvée automatiquement)", "palette", []),
-        Reglage("nombre", "nombre de couleurs (palette automatique)", "entier", 5, 2, 12, 1),
+        Reglage("palette", "palette (vide : trouvée automatiquement)", "palette", [], remplace_par="palette"),
+        Reglage("nombre", "nombre de couleurs (palette automatique)", "entier", 5, 2, 12, 1, remplace_par="palette"),
         Reglage("lissage", "lissage avant séparation (px)", "reel", 2.0, 0, 10, 0.1),
         Reglage("agrandissement", "agrandissement de l'image (×) : plus de traits, calcul plus long",
                 "reel", 1.0, 1, 3, 0.5),
     )
-    fonctions = (ip.separer_couleurs_dans, ip.nom_couleur, ip._tableau)
+    fonctions = (ip.separer_couleurs_dans, ip.nom_couleur, ip._tableau, palette_recue, meta_encre)
 
     def empreinte_extra(self, reglages, env):
         return {**versions_gmic(), **versions("numpy", "pillow")}
@@ -164,15 +166,25 @@ class SeparationCouleurs(TypeNoeud):
         if len(images) != 1:
             raise ValueError(f"{self.titre} : une seule image attendue, {len(images)} reçues")
         r = ctx.reglages
+        palette, stylos = r["palette"], {}
+        recue = palette_recue(ctx)
+        if recue is not None:  # la palette branchée remplace le réglage
+            if not recue:
+                raise ValueError(f"{self.titre} : la palette reçue est vide")
+            if len(recue) > COULEURS_MAX:
+                raise ValueError(f"{self.titre} : {COULEURS_MAX} couleurs au plus, la palette reçue en a {len(recue)}")
+            palette = [c["hex"] for c in recue]
+            stylos = {c["hex"]: c["stylo"] for c in recue if c["stylo"]}
+            ctx.journal(f"palette reçue du nœud {ctx.entrees['palette'][0]['source']} : {len(palette)} couleurs")
         # G'MIC tourne dans un processus de calcul, jamais dans celui du nœud :
         # compilé avec OpenMP, il bloquerait les processus créés ensuite par copie
         (resume,) = executer_en_parallele(_separer_couleurs, [(
-            images[0]["chemin"], str(ctx.dossier), r["nombre"], r["lissage"], r["palette"], r["agrandissement"])])
+            images[0]["chemin"], str(ctx.dossier), r["nombre"], r["lissage"], palette, r["agrandissement"])])
         source = {"agrandissement": resume["agrandissement"], "largeur_source_px": resume["largeur_origine"],
                   "hauteur_source_px": resume["hauteur_origine"]}
         for rang, couleur in enumerate(resume["couleurs"], 1):
             if "reference" in couleur:  # une couleur sans pixel n'a pas de fichier
-                meta = {**source, "encre": {"nom": couleur["nom"], "hex": couleur["hex"]},
+                meta = {**source, "encre": meta_encre(couleur["nom"], couleur["hex"], stylos),
                         "reference": couleur["reference"]}
                 ctx.ajouter("couleurs", f"{couleur['nom']}.png", couleur["nom"], meta)
                 if f"couleur{rang}" in ctx.sorties:

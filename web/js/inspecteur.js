@@ -6,7 +6,7 @@ import { el, pastille, texteTaille, notifier } from "./outils.js";
 import { api, urlFichier, urlMiniature, urlVignette } from "./api.js";
 import { typeNoeud, valeurReglage, libelleTypeDonnees, sortiesDuNoeud } from "./catalogue.js";
 import { controleReglage } from "./formulaires.js";
-import { choisirImage, ouvrirVisionneuse, pipette } from "./fenetres.js";
+import { choisirImage, mesPalettes, ouvrirVisionneuse, pastillesStylos, pipette } from "./fenetres.js";
 import { formulaireVenice, dollars, ligneCompteVenice } from "./venice.js";
 import { calquesRecus, ouvrirRetouche, resumeRetouche } from "./retouche.js";
 import { ouvrirColorisation, ouvrirDetourage, resumeMarques, resumeTaches } from "./marques.js";
@@ -118,11 +118,15 @@ function panneauNoeud(ed, id) {
     if (titre.value.trim()) t.noeuds[id].titre = titre.value.trim();
     else delete t.noeuds[id].titre;
   }));
-  const paletteTrouvee = (etat.resultat?.infos?.palette?.couleurs || []).filter((c) => "reference" in c).map((c) => c.hex);
+  // couleurs trouvées dans l'image (séparation automatique, palette tirée de l'image)
+  const paletteTrouvee = (etat.resultat?.infos?.palette?.couleurs || []).filter((c) => "reference" in c || c.part > 0)
+    .map((c) => c.hex);
   const reglages = type.reglages.map((r) => griserSiRemplace(noeud, type, r, controleReglage(r, valeurReglage(noeud, r),
     (valeur) => ed.changerReglage(id, r.cle, valeur), {
       paletteTrouvee,
       pipette: { source: imageEntree(ed, id, type), ouvrir: (palette) => pipette({ source: imageEntree(ed, id, type), palette }) },
+      imageBranchee: !!(noeud.entrees?.[type.entrees[0]?.nom] || []).length,
+      mesPalettes: (couleurs) => mesPalettes({ couleurs }),
       calquesEntree: calquesEntree(ed, id, type),
       peinture: PEINTURES[r.type] ? optionsPeinture(ed, id, type, r) : null,
       valeurs: Object.fromEntries(type.reglages.map((x) => [x.cle, valeurReglage(noeud, x)])),
@@ -248,7 +252,14 @@ function sectionEntrees(ed, id, type) {
     const liens = t.noeuds[id].entrees[port];
     [liens[i], liens[i + sens]] = [liens[i + sens], liens[i]];
   });
-  const retirer = (port, i) => ed.modifier((t) => { t.noeuds[id].entrees[port].splice(i, 1); });
+  const retirer = (port, i) => {
+    let retirees = 0;
+    ed.modifier((t) => {
+      t.noeuds[id].entrees[port].splice(i, 1);
+      retirees = ed.retirerFlechesOrphelines(t);  // une palette débranchée change les sorties
+    });
+    ed.signalerRetirees(retirees);
+  };
   return el("section", { class: "section entrees" }, el("h3", {}, "Entrées"),
     type.entrees.map((p) => {
       const liens = noeud.entrees?.[p.nom] || [];
@@ -259,7 +270,7 @@ function sectionEntrees(ed, id, type) {
         el("ol", {}, liens.map((lien, i) => {
           const source = ed.toile.noeuds[lien.noeud];
           const typeSource = typeNoeud(source?.type);
-          const port = typeSource ? sortiesDuNoeud(typeSource, source).find((s) => s.nom === lien.port) : null;
+          const port = typeSource ? sortiesDuNoeud(typeSource, source, ed.toile.noeuds).find((s) => s.nom === lien.port) : null;
           return el("li", {},
             el("span", {}, `${source?.titre || typeSource?.titre || lien.noeud} · ${port?.libelle || lien.port}`),
             liens.length > 1 ? el("button", { class: "petit", title: "monter", disabled: i === 0,
@@ -308,12 +319,18 @@ export function resultatsNoeud(ed, id) {
       section.append(el("p", {}, texteTaille(calques[0]?.meta)));
       continue;
     }
+    if (sortie.type === "palette") {
+      const couleurs = calques[0]?.meta?.couleurs || [];
+      section.append(couleurs.length ? pastillesStylos(couleurs) : el("p", { class: "discret" }, "palette vide"));
+      continue;
+    }
     if (sortie.type === "gcode") {
       // téléchargés tels qu'ils partent au traceur : <dessin>_<couleur>_<vitesse>.gcode, source dans l'en-tête
       const exporte = (c) => `/api/toiles/${ed.id}/gcode?noeud=${encodeURIComponent(id)}&calque=${encodeURIComponent(c.nom)}`;
       section.append(el("ul", { class: "telechargements" }, calques.map((c) => el("li", {},
         pastille(c.meta?.encre?.hex),
         el("a", { href: exporte(c) }, c.meta?.encre?.nom || c.nom),
+        c.meta?.encre?.stylo ? el("span", { title: "stylo écrit dans l'en-tête du G-code" }, ` · ✒️ ${c.meta.encre.stylo}`) : null,
         c.meta?.traceur?.bilan ? el("span", { class: "discret" }, ` · ${resumeBilan(c.meta.traceur.bilan)}`) : null))));
       if (calques.length) {
         section.append(el("div", { class: "actions" },

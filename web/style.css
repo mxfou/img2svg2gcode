@@ -22,6 +22,7 @@
   --type-gcode: #27ae60;
   --type-taille: #13a3a3;
   --type-dessin: #c2185b;
+  --type-palette: #b8860b;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -46,6 +47,7 @@
     --type-gcode: #4cc983;
     --type-taille: #3cc8c8;
     --type-dessin: #e8749f;
+    --type-palette: #e0b23c;
   }
 }
 
@@ -248,6 +250,7 @@ svg.liens { position: absolute; left: 0; top: 0; overflow: visible; pointer-even
 .type-gcode { --type: var(--type-gcode); }
 .type-taille { --type: var(--type-taille); }
 .type-dessin { --type: var(--type-dessin); }
+.type-palette { --type: var(--type-palette); }
 .port:hover .connecteur { transform: scale(1.35); }
 .plan.connexion-en-cours .port:not(.compatible):not(.source) { opacity: 0.35; }
 .port.compatible .connecteur { transform: scale(1.5); box-shadow: 0 0 0 4px color-mix(in srgb, var(--type) 35%, transparent); }
@@ -319,6 +322,31 @@ text.lien-rang { font-size: 11px; fill: var(--discret); font-weight: 700; }
 .palette-couleurs, .boutons-palette { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .couleur-palette { display: inline-flex; align-items: center; gap: 0.15rem; }
 input[type="color"] { width: 2.4rem; height: 2rem; padding: 0.1rem; border-radius: 6px; border: 1px solid var(--bordure); background: var(--carte); cursor: pointer; }
+/* nœud Palette : une ligne par couleur (couleur, nom du stylo, ↑, ✕) */
+.stylo-palette { display: flex; align-items: center; gap: 0.3rem; width: 100%; }
+.stylo-palette input[type="color"] { flex: none; width: 2.4rem; }
+.stylo-palette input[type="text"] { flex: 1; min-width: 0; }
+.palette.stylos .palette-couleurs { flex-direction: column; flex-wrap: nowrap; }
+.pastilles-stylos { display: flex; flex-wrap: wrap; gap: 0.3rem 0.7rem; align-items: center; font-size: 0.85rem; }
+.pastille-stylo { display: inline-flex; align-items: center; }
+.pastilles-stylos .pastille { width: 1rem; height: 1rem; }
+.noeud-vignette.noeud-palette { height: auto; display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; }
+.noeud-palette .pastille { width: 22px; height: 22px; margin: 0; }
+.fenetre.palettes { overflow-y: auto; }
+.fenetre.palettes > p, .fenetre.palettes > .actions, .fenetre.palettes > .liste-palettes { margin-left: 1rem; margin-right: 1rem; }
+.fenetre.palettes > .liste-palettes { margin-bottom: 1rem; }
+.liste-palettes { display: grid; gap: 0.6rem; }
+.carte-palette {
+  display: flex; flex-direction: column; gap: 0.3rem; padding: 0.5rem; border-radius: 12px;
+  background: var(--carte); border: 2px solid var(--bordure);
+}
+.carte-palette:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--bordure)); }
+.choisir-palette {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; text-align: left; width: 100%;
+  border: none; background: none; padding: 0.2rem; color: inherit;
+}
+.carte-palette .actions-modele { margin: 0 0 0 0.2rem; }
+.separation-nuancier { width: 1px; align-self: stretch; background: var(--bordure); margin: 0 0.2rem; }
 .palette-trouvee { display: flex; flex-wrap: wrap; gap: 0.6rem; font-size: 0.85rem; align-items: center; }
 .entree-panneau { margin-bottom: 0.6rem; }
 .entree-titre { display: flex; align-items: center; gap: 0.35rem; font-size: 0.88rem; }
@@ -495,7 +523,7 @@ input[type="color"] { width: 2.4rem; height: 2rem; padding: 0.1rem; border-radiu
 .peinture-fin { display: flex; gap: 0.4rem; margin-left: auto; }
 .peinture-etat { margin: 0; }
 .peinture-groupe input[type="color"] { width: 2.2rem; height: 2rem; padding: 0.1rem; }
-.peinture-nuancier { display: flex; gap: 0.25rem; }
+.peinture-nuancier { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
 .peinture-nuancier .pastille-bouton { width: 1.6rem; height: 1.6rem; }
 @media (max-width: 600px) {
   .fenetre.peinture { height: 96vh; }

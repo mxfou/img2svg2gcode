@@ -21,7 +21,7 @@
  },
  "colorisation": {
   "version": 1,
-  "code": "10be467dc4a75ed3"
+  "code": "41d004ce7fc23a87"
  },
  "deformation": {
   "version": 1,
@@ -37,7 +37,7 @@
  },
  "gcode": {
   "version": 4,
-  "code": "70738560c4f81a7d"
+  "code": "4457040ae5d18593"
  },
  "gmic:*": {
   "version": 2,
@@ -58,6 +58,10 @@
  "normalisation_couleurs": {
   "version": 2,
   "code": "9f364338d714cd54"
+ },
+ "palette": {
+  "version": 1,
+  "code": "268923010b453280"
  },
  "potrace": {
   "version": 1,
@@ -81,7 +85,7 @@
  },
  "separation_couleurs": {
   "version": 3,
-  "code": "4e62d9548a1fe40c"
+  "code": "dbc07ebc273d49ac"
  },
  "seuil": {
   "version": 1,

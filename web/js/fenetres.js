@@ -2,7 +2,7 @@
 // branche, d'une image de la bibliothèque, visionneuse d'un résultat, nom
 // d'un modèle.
 
-import { el, notifier, dialogue } from "./outils.js";
+import { el, notifier, dialogue, pastille } from "./outils.js";
 import { api, envoyerImage, urlVignette } from "./api.js";
 import { tousLesTypes, modeles } from "./catalogue.js";
 
@@ -340,11 +340,11 @@ export function pipette({ source, palette = [], maximum = 12 }) {
   return ouvrir(fond);
 }
 
-// Nom d'un modèle enregistré, demandé dans une fenêtre ; null si annulé
-export async function demanderNomModele(titre, explication, valeur, libelle) {
-  const champ = el("input", { type: "text", value: valeur, maxlength: 80, "aria-label": "nom du modèle" });
+// Nom d'un modèle (ou d'une palette) enregistré, demandé dans une fenêtre ; null si annulé
+export async function demanderNomModele(titre, explication, valeur, libelle, quoi = "nom du modèle") {
+  const champ = el("input", { type: "text", value: valeur, maxlength: 80, "aria-label": quoi });
   const attente = dialogue(titre, el("div", {}, explication ? el("p", {}, explication) : null,
-    el("label", { class: "reglage" }, "nom du modèle", champ)),
+    el("label", { class: "reglage" }, quoi, champ)),
   [{ libelle: "Annuler", valeur: false }, { libelle, valeur: true, principal: true }]);
   champ.addEventListener("keydown", (e) => {
     if (e.key === "Enter") champ.closest(".dialogue")?.querySelector("button.principal")?.click();
@@ -355,4 +355,72 @@ export async function demanderNomModele(titre, explication, valeur, libelle) {
   const nom = champ.value.trim();
   if (!nom) notifier("Il faut un nom.", true);
   return nom || null;
+}
+
+// --- Mes palettes : des palettes gardées pour toutes les toiles ---------------------
+// `couleurs` : celles du nœud, qu'on peut enregistrer. Retourne les couleurs
+// [{hex, stylo}] de la palette à charger dans le nœud, ou null.
+export function pastillesStylos(couleurs) {
+  return el("span", { class: "pastilles-stylos" }, couleurs.map((c) => el("span", {
+    class: "pastille-stylo", title: c.stylo ? `${c.stylo} (${c.hex})` : c.hex,
+  }, pastille(c.hex), c.stylo ? el("span", {}, c.stylo) : null)));
+}
+
+export function mesPalettes({ couleurs = [] } = {}) {
+  const liste = el("div", { class: "liste-palettes" }, el("p", { class: "discret" }, "chargement…"));
+  let fond;
+  const carte = (palette) => el("div", { class: "carte-palette" },
+    el("button", { class: "choisir-palette", title: "charger cette palette dans le nœud",
+                   onclick: () => fond.fermer(palette.couleurs) },
+      el("strong", {}, palette.titre), pastillesStylos(palette.couleurs)),
+    el("span", { class: "actions-modele" },
+      el("button", { class: "petit", onclick: () => renommer(palette) }, "Renommer"),
+      el("button", { class: "petit danger", onclick: () => supprimer(palette) }, "Supprimer")));
+  const dessiner = async () => {
+    const palettes = await api("/api/palettes");
+    liste.replaceChildren(...(palettes.length ? palettes.map(carte)
+      : [el("p", { class: "discret" }, "Aucune pour l'instant : « Enregistrer cette palette… » garde celle du nœud.")]));
+  };
+  const enregistrer = async () => {
+    const titre = await demanderNomModele("Enregistrer la palette",
+      `${couleurs.length} couleur${couleurs.length > 1 ? "s" : ""}, avec le nom de leurs stylos : elle sera proposée `
+      + "dans toutes les toiles.", "", "Enregistrer", "nom de la palette");
+    if (!titre) return;
+    const envoyer = (remplacer) => api("/api/palettes", { methode: "POST", corps: { titre, couleurs, remplacer } });
+    try {
+      await envoyer(false);
+    } catch (e) {
+      if (e.statut !== 409) { notifier(e.message, true); return; }
+      const remplacer = await dialogue("Remplacer la palette ?",
+        `Une palette s'appelle déjà « ${titre} » : la remplacer par celle-ci ?`,
+        [{ libelle: "Annuler", valeur: false }, { libelle: "Remplacer", valeur: true, danger: true }]);
+      if (!remplacer) return;
+      try { await envoyer(true); } catch (e2) { notifier(e2.message, true); return; }
+    }
+    notifier(`Palette « ${titre} » enregistrée`);
+    await dessiner();
+  };
+  const renommer = async (palette) => {
+    const titre = await demanderNomModele("Renommer la palette", "", palette.titre, "Renommer", "nom de la palette");
+    if (!titre || titre === palette.titre) return;
+    try { await api(`/api/palettes/${palette.id}`, { methode: "PUT", corps: { titre } }); await dessiner(); }
+    catch (e) { notifier(e.message, true); }
+  };
+  const supprimer = async (palette) => {
+    const ok = await dialogue("Supprimer la palette ?",
+      `« ${palette.titre} » ne sera plus proposée. Les nœuds qui l'ont chargée gardent leurs couleurs.`,
+      [{ libelle: "Annuler", valeur: false }, { libelle: "Supprimer", valeur: true, danger: true }]);
+    if (!ok) return;
+    try { await api(`/api/palettes/${palette.id}`, { methode: "DELETE" }); await dessiner(); }
+    catch (e) { notifier(e.message, true); }
+  };
+  fond = fenetre("palettes", "Mes palettes",
+    el("p", { class: "discret" }, "Des palettes gardées pour toutes les toiles. En charger une remplace les couleurs "
+                                + "du nœud (Annuler les rend)."),
+    couleurs.length
+      ? el("div", { class: "actions" }, el("button", { onclick: enregistrer }, "Enregistrer cette palette…"))
+      : el("p", { class: "discret" }, "La palette du nœud est vide : rien à enregistrer pour l'instant."),
+    liste);
+  dessiner().catch((e) => liste.replaceChildren(el("p", { class: "erreur" }, e.message)));
+  return ouvrir(fond);
 }

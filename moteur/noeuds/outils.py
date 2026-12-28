@@ -86,3 +86,21 @@ def executer_en_parallele(fonction, taches):
 def encre(calque):
     """Nom de l'encre d'un calque (à défaut, le nom du calque)."""
     return (calque["meta"].get("encre") or {}).get("nom") or calque["nom"]
+
+
+def palette_recue(ctx, port="palette"):
+    """Couleurs [{hex, stylo}] de la palette branchée sur `port`, ou None si
+    rien n'y est branché."""
+    calques = ctx.entrees.get(port) or []
+    if not calques:
+        return None
+    return [{"hex": c["hex"], "stylo": c.get("stylo", "")} for c in calques[0]["meta"].get("couleurs") or []]
+
+
+def meta_encre(nom, hexa, stylos):
+    """Métadonnée `encre` d'un calque : avec le nom du stylo de cette couleur
+    s'il y en a un (`stylos` : {hex: nom})."""
+    meta = {"nom": nom, "hex": hexa}
+    if stylos.get(hexa):
+        meta["stylo"] = stylos[hexa]
+    return meta

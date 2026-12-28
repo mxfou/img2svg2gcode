@@ -239,6 +239,71 @@ function champPalette(r, valeur, changer, options) {
   return conteneur;
 }
 
+// Couleurs nommées du nœud Palette : [{hex, stylo}], 12 au plus, toutes
+// différentes ; vide = tirées de l'image branchée. L'ordre est celui des
+// sorties couleur1, couleur2… de la séparation.
+function champStylos(r, valeur, changer, options) {
+  const conteneur = el("div", { class: "palette stylos" });
+  const nommes = (hexas, avant) => hexas.map((hex) => ({ hex, stylo: avant.find((c) => c.hex === hex)?.stylo || "" }));
+  const appliquer = (couleurs) => { changer(couleurs.map((c) => ({ ...c }))); dessiner(couleurs); };
+  const couleurLibre = (couleurs) => {
+    for (const hex of ["#000000", "#d8322a", "#1f4ea8", "#2e9d4a", "#e8c547", "#7b3fa0", "#e8833a", "#795548",
+                       "#e91e63", "#00a0b0", "#607d8b", "#9e9e9e"]) {
+      if (!couleurs.some((c) => c.hex === hex)) return hex;
+    }
+    return "#000000";
+  };
+  const dessiner = (couleurs) => {
+    const lignes = couleurs.map((c, i) => el("div", { class: "stylo-palette" },
+      el("input", { type: "color", value: c.hex, "aria-label": `couleur ${i + 1}`, onchange: (e) => {
+        const hex = e.target.value.toLowerCase();
+        if (couleurs.some((autre, j) => j !== i && autre.hex === hex)) {
+          e.target.value = c.hex;
+          e.target.setCustomValidity("cette couleur est déjà dans la palette");
+          e.target.reportValidity();
+          return;
+        }
+        couleurs[i] = { ...c, hex };
+        appliquer(couleurs);
+      } }),
+      el("input", { type: "text", value: c.stylo, maxlength: 60, placeholder: "nom du stylo (facultatif)",
+                    "aria-label": `nom du stylo de la couleur ${i + 1}`, spellcheck: "false",
+                    onchange: (e) => { couleurs[i] = { ...c, stylo: e.target.value.trim() }; changer(couleurs.map((x) => ({ ...x }))); } }),
+      el("button", { class: "petit", title: "monter (l'ordre est celui des sorties de la séparation)",
+                     "aria-label": `monter la couleur ${i + 1}`, disabled: i === 0,
+                     onclick: () => { couleurs.splice(i - 1, 0, couleurs.splice(i, 1)[0]); appliquer(couleurs); } }, "↑"),
+      el("button", { class: "petit", title: "retirer", "aria-label": `retirer la couleur ${i + 1}`,
+                     onclick: () => { couleurs.splice(i, 1); appliquer(couleurs); } }, "✕")));
+    const boutons = el("div", { class: "boutons-palette" },
+      couleurs.length < 12 ? el("button", { class: "petit", onclick: () => {
+        couleurs.push({ hex: couleurLibre(couleurs), stylo: "" }); appliquer(couleurs);
+      } }, "+ couleur") : null,
+      couleurs.length ? el("button", { class: "petit", onclick: () => appliquer([]) },
+        options.imageBranchee ? "vider (tirer de l'image)" : "vider") : null,
+      options.paletteTrouvee?.length && !couleurs.length ? el("button", { class: "petit",
+        title: "copie les couleurs trouvées dans la palette, pour les nommer ou les retoucher",
+        onclick: () => appliquer(nommes(options.paletteTrouvee, [])) }, "figer la palette trouvée") : null,
+      options.pipette ? el("button", {
+        class: "petit", disabled: !options.pipette.source,
+        title: options.pipette.source ? "choisir les couleurs sur l'image reçue" : "branche d'abord une image sur ce nœud",
+        onclick: async () => {
+          const choisie = await options.pipette.ouvrir(couleurs.map((c) => c.hex));
+          if (choisie) appliquer(nommes([...new Set(choisie.map((h) => h.toLowerCase()))], couleurs));
+        } }, "🎯 pipette sur l'image…") : null,
+      options.mesPalettes ? el("button", { class: "petit", onclick: async () => {
+        const chargee = await options.mesPalettes(couleurs.map((c) => ({ ...c })));
+        if (chargee) appliquer(chargee.map((c) => ({ hex: c.hex, stylo: c.stylo || "" })));
+      } }, "🗂 Mes palettes…") : null);
+    conteneur.replaceChildren(
+      couleurs.length ? el("div", { class: "palette-couleurs" }, lignes)
+        : el("span", { class: "discret" }, options.imageBranchee ? "couleurs tirées de l'image branchée"
+                                                                 : "palette vide : ajoute des couleurs, ou branche une image"),
+      boutons);
+  };
+  dessiner(structuredClone(valeur || []));
+  return conteneur;
+}
+
 // Couleur et largeur du trait de chaque calque reçu (nœud Rendu) : seules
 // les valeurs changées sont gardées ; ↺ rend celles par défaut.
 function champStyles(valeur, changer, calques, largeurDefaut) {
@@ -329,6 +394,9 @@ export function controleReglage(r, valeur, changer, options = {}) {
       break;
     case "palette":
       controle = champPalette(r, valeur, changer, options);
+      break;
+    case "stylos":
+      controle = champStylos(r, valeur, changer, options);
       break;
     case "image":
       controle = options.choixImage(valeur, changer);

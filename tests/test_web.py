@@ -644,3 +644,26 @@ def test_toile_de_generation(client):
     assert client.post("/api/generation", json={}).status_code == 200
     assert client.get("/api/toiles/generation").json()["toile"]["noeuds"]["generer"]["reglages"]["consigne"] == "un pont"
     assert client.get("/api/toiles").json() == []
+
+
+def test_mes_palettes(client):
+    couleurs = [{"hex": "#d8322a", "stylo": "feutre rouge"}, {"hex": "#1f4ea8"}]
+    assert client.get("/api/palettes").json() == []
+    reponse = client.post("/api/palettes", json={"titre": "Feutres", "couleurs": couleurs})
+    assert reponse.status_code == 201
+    ident = reponse.json()["id"]
+    [palette] = client.get("/api/palettes").json()
+    assert palette["titre"] == "Feutres" and palette["couleurs"][1] == {"hex": "#1f4ea8", "stylo": ""}
+    double = client.post("/api/palettes", json={"titre": "feutres", "couleurs": couleurs[:1]})
+    assert double.status_code == 409 and double.json()["id"] == ident
+    assert client.post("/api/palettes", json={"titre": "feutres", "couleurs": couleurs[:1],
+                                              "remplacer": True}).status_code == 201
+    assert len(client.get("/api/palettes").json()[0]["couleurs"]) == 1
+    assert client.post("/api/palettes", json={"titre": "vide", "couleurs": []}).status_code == 400
+    assert client.post("/api/palettes", json={"titre": "x", "couleurs": [{"hex": "rouge"}]}).status_code == 400
+    assert client.put(f"/api/palettes/{ident}", json={"titre": "Mes feutres"}).status_code == 204
+    assert client.get("/api/palettes").json()[0]["titre"] == "Mes feutres"
+    assert client.put("/api/palettes/20260101-000000-abcdef", json={"titre": "x"}).status_code == 404
+    assert client.delete(f"/api/palettes/{ident}").status_code == 204
+    assert client.get("/api/palettes").json() == []
+    assert client.delete("/api/palettes/abc").status_code == 404

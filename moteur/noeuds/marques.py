@@ -27,7 +27,7 @@ from PIL import Image, ImageDraw
 
 import img_process as ip
 from moteur.execution import versions
-from moteur.noeuds.outils import executer_en_parallele, q, versions_gmic
+from moteur.noeuds.outils import executer_en_parallele, meta_encre, palette_recue, q, versions_gmic
 from moteur.noeuds.retouche import MODES_16_BITS
 from moteur.registre import RETOUCHE_UNITE, Port, Reglage, TypeNoeud, enregistrer
 
@@ -234,8 +234,10 @@ class Colorisation(TypeNoeud):
                    "dessin au trait (ou une photo en noir et blanc) s'étendent jusqu'aux traits. Donne l'image "
                    "colorisée, ses aplats, et une zone par couleur, prête pour le remplissage et le G-code de "
                    "son stylo. Les taches se peignent dans la fenêtre « Colorier… », qui en montre l'aperçu ; "
-                   "les nœuds d'avant doivent être calculés.")
-    entrees = (Port("image", "images", "dessin au trait ou photo", multiple=False),)
+                   "les nœuds d'avant doivent être calculés. Un nœud Palette branché y propose ses couleurs, et "
+                   "le nom de leur stylo suit leurs zones jusqu'au G-code.")
+    entrees = (Port("image", "images", "dessin au trait ou photo", multiple=False),
+               Port("palette", "palette", "palette proposée", multiple=False, optionnel=True))
     sorties = (Port("image", "images", "image colorisée"), Port("aplats", "images", "aplats de couleur"),
                Port("zones", "images", "une zone par couleur"))
     reglages = (
@@ -245,7 +247,7 @@ class Colorisation(TypeNoeud):
                 choix=(("trait", "un dessin au trait (les couleurs s'arrêtent aux traits)"),
                        ("photo", "une photo en noir et blanc (elle garde sa luminosité)"))),
     )
-    fonctions = (dessiner_operations, couleurs_des_taches, propager_couleurs, coloriser)
+    fonctions = (dessiner_operations, couleurs_des_taches, propager_couleurs, coloriser, palette_recue, meta_encre)
 
     def empreinte_extra(self, reglages, env):
         return {**versions_gmic(), **versions("numpy", "pillow")}
@@ -257,6 +259,7 @@ class Colorisation(TypeNoeud):
             raise ValueError(f"{self.titre} : une seule image attendue, {len(images)} reçues")
         image = images[0]
         couleurs = couleurs_des_taches(r["taches"])
+        stylos = {c["hex"]: c["stylo"] for c in palette_recue(ctx) or [] if c["stylo"]}
         rang = {c: k for k, c in enumerate(couleurs, 1)}
         taille = _taille(image["chemin"])
         etiquettes = dessiner_operations(r["taches"], taille, lambda op: rang.get(op.get("couleur"), 0))
@@ -291,7 +294,7 @@ class Colorisation(TypeNoeud):
             nom = ip.nom_couleur(k, rgb)
             # comme une carte de densité : noir où la couleur est posée, blanc ailleurs
             Image.fromarray(np.where(zone, 0, 255).astype(np.uint8)).save(ctx.chemin(f"{nom}.png"))
-            ctx.ajouter("zones", f"{nom}.png", nom, {**image["meta"], "encre": {"nom": nom, "hex": hexa}})
+            ctx.ajouter("zones", f"{nom}.png", nom, {**image["meta"], "encre": meta_encre(nom, hexa, stylos)})
             parts.append({"hex": hexa, "part": round(float(zone.mean()), 4)})
         ctx.infos["couleurs"] = parts
         ctx.journal(f"   {len(r['taches'])} taches, {len(parts)} couleurs")

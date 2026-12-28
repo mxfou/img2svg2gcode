@@ -251,6 +251,46 @@ def test_catalogue_gmic():
     assert damier.commande(damier.valider_reglages({})[0]).count(",") == 13
 
 
+def test_reglages_par_defaut_valides():
+    """La valeur par défaut de chaque réglage de chaque type de nœud passe sa
+    propre validation : sinon la toile qui contient ce nœud serait refusée à
+    son premier enregistrement (« Zoom » de Drawn Montage : float(-10,0,10))."""
+    mauvais = []
+    for type_noeud in registre.types().values():
+        for r in type_noeud.reglages:
+            try:
+                r.valider(r.defaut)
+            except ValueError as e:
+                mauvais.append(f"{type_noeud.id} : {e}")
+    assert mauvais == []
+
+
+def test_parametres_gmic_ramenes_dans_leurs_bornes():
+    lire = gmic_noeuds._parametre
+    assert lire({"type": "float", "name": "Zoom", "pos": "5", "default": "-10", "min": "0", "max": "10"}) == {
+        "type": "float", "nom": "Zoom", "pos": 5, "defaut": 0.0, "min": 0.0, "max": 10.0}
+    assert lire({"type": "int", "name": "n", "pos": "1", "default": "3", "min": "100", "max": "5"})["defaut"] == 5
+    assert lire({"type": "int", "name": "n", "pos": "1", "default": "7", "min": "1", "max": "9"})["defaut"] == 7
+    # choice("444","442","424") : G'MIC lit 444 comme le rang du choix par défaut
+    choix = {"type": "choice", "name": "Encoding", "pos": "2", "default": "444",
+             "choices": {"0": "442", "1": "424", "2": "422"}}
+    assert lire(choix)["defaut"] == 0 and lire({**choix, "default": "2"})["defaut"] == 2
+
+
+def test_filtres_gmic_a_plusieurs_images():
+    """Un filtre qui ne marche qu'avec plusieurs images (`calques_min`, trouvé
+    à l'essai du catalogue) reçoit toute la liste, comme ceux qui le déclarent."""
+    seul = {"commande": "essai", "nom": "Essai", "categorie": "Layers", "parametres": []}
+    assert not gmic_noeuds.FiltreGmic(seul).multi_calques
+    assert gmic_noeuds.FiltreGmic({**seul, "mode_entree": "*"}).multi_calques
+    deux = gmic_noeuds.FiltreGmic({**seul, "calques_min": 2})
+    assert deux.multi_calques and "au moins 2 images" in deux.description
+    types = registre.types()
+    assert types["gmic:fx_stylize"].multi_calques and types["gmic:fx_stylize"].calques_min == 2
+    assert types["gmic:rep_z_render"].calques_min == 3
+    assert types["gmic:fx_blend"].multi_calques and types["gmic:fx_blend"].calques_min == 1
+
+
 def test_versions_des_noeuds_a_jour():
     """Le code d'un type de nœud n'a pas changé sans que sa version soit
     montée (sinon d'anciens résultats seraient réutilisés en silence)."""

@@ -130,6 +130,22 @@
 ]
 },
 {
+"commande": "afre_halfhalf",
+"nom": "Half & Half",
+"categorie": "Afre",
+"mode_entree": null,
+"description": "Stitch left and right halves of 2 images, respectively. Filter by afre 2020-Feb21. * Remember to set Input layers. * Match size doesn't work in Krita.",
+"parametres": [
+{
+"type": "bool",
+"nom": "Match Size",
+"pos": 1,
+"defaut": false
+}
+],
+"calques_min": 2
+},
+{
 "commande": "fx_hnorm",
 "nom": "Hessian Norm",
 "categorie": "Afre",
@@ -1925,7 +1941,7 @@
 "type": "float",
 "nom": "Zoom",
 "pos": 5,
-"defaut": -10.0,
+"defaut": 0.0,
 "min": 0.0,
 "max": 10.0
 },
@@ -10535,7 +10551,7 @@
 "type": "float",
 "nom": "Douceur / Smoothness Gradient RGB",
 "pos": 1,
-"defaut": 0.0,
+"defaut": 0.5,
 "min": 0.5,
 "max": 2.0
 },
@@ -15866,6 +15882,305 @@
 ]
 },
 {
+"commande": "fx_stylize",
+"nom": "Stylize",
+"categorie": "Artistic",
+"mode_entree": null,
+"description": "Style/Target Parameters:",
+"parametres": [
+{
+"type": "choice",
+"nom": "Style",
+"pos": 1,
+"defaut": 0,
+"choix": [
+"Custom Style (Top Layer)",
+"Custom Style (Bottom Layer)",
+"Braque: Landscape near Antwerp",
+"Braque: Le Viaduc &agrave; L'Estaque",
+"Braque: Little Bay at La Ciotat",
+"Braque: The Mandola",
+"Christine Garner: Black Colour Pencil",
+"Christine Garner: Colour Pencil Sepia",
+"Christine Garner: Dark Coloured Pencil",
+"Christine Garner: Pencil",
+"Christine Garner: Sketching Pastel",
+"Christine Garner: Willow Charcoal",
+"Delaunay: Windows Open Simultaneously",
+"Delaunay: Portrait De Metzinger",
+"Hokusai: The Great Wave",
+"Kandinsky: Squares with Concentric Circles",
+"Kandinsky: Yellow-Red-Blue",
+"Klee: Death and Fire",
+"Klee: In the Style of Kairouan",
+"Klee: Oriental Pleasure Garden Anagoria",
+"Klee: Polyphony 2",
+"Klee: Red Waistcoat",
+"Klimt: The Kiss",
+"Mondrian: Composition in Red-Yellow-Blue",
+"Mondrian: Evening; Red Tree",
+"Mondrian: Gray Tree",
+"Monet: San Giorgio Maggiore at Dusk",
+"Monet: Water-Lily Pond",
+"Monet: Wheatstacks - End of Summer",
+"Munch: The Scream",
+"Picabia: Udnie",
+"Picasso: Les Demoiselles D'Avignon",
+"Picasso: Seated Woman",
+"Picasso: The Reservoir - Horta De Ebro",
+"Pollock: Convergence",
+"Pollock: Summertime Number 9A",
+"Van Gogh: Almond Blossom",
+"Van Gogh: Irises",
+"Van Gogh: The Starry Night",
+"Van Gogh: Wheat Field with Crows"
+]
+},
+{
+"type": "choice",
+"nom": "Scale Style to Fit Target Resolution",
+"pos": 2,
+"defaut": 5,
+"choix": [
+"No Rescaling",
+"10%",
+"20%",
+"30%",
+"50%",
+"75%",
+"100%",
+"150%",
+"200%",
+"250%",
+"300%"
+]
+},
+{
+"type": "choice",
+"nom": "Style Variations",
+"pos": 3,
+"defaut": 0,
+"choix": [
+"None",
+"All XY-Flips",
+"All 90&deg; Rotations",
+"All 45&deg; Rotations"
+]
+},
+{
+"type": "bool",
+"nom": "Preview Progression While Running",
+"pos": 4,
+"defaut": true
+},
+{
+"type": "float",
+"nom": "Fidelity to Target (Finest)",
+"pos": 5,
+"defaut": 0.5,
+"min": 0.0,
+"max": 5.0
+},
+{
+"type": "float",
+"nom": "Fidelity to Target (Coarsest)",
+"pos": 6,
+"defaut": 2.0,
+"min": 0.0,
+"max": 5.0
+},
+{
+"type": "float",
+"nom": "Fidelity Smoothness (Finest)",
+"pos": 7,
+"defaut": 3.0,
+"min": 0.0,
+"max": 5.0
+},
+{
+"type": "float",
+"nom": "Fidelity Smoothness (Coarsest)",
+"pos": 8,
+"defaut": 0.5,
+"min": 0.0,
+"max": 5.0
+},
+{
+"type": "float",
+"nom": "Fidelity Chromaticity",
+"pos": 9,
+"defaut": 0.1,
+"min": 0.0,
+"max": 1.0
+},
+{
+"type": "choice",
+"nom": "Match Colors With",
+"pos": 10,
+"defaut": 3,
+"choix": [
+"Nothing",
+"Gamma Balance",
+"Histogram Transfer",
+"PCA Transfer"
+]
+},
+{
+"type": "choice",
+"nom": "Colorspace",
+"pos": 11,
+"defaut": 3,
+"choix": [
+"SRGB",
+"Linear RGB",
+"YCbCr",
+"YCbCr (Luma/Chroma)",
+"YCbCr (Luma Only)",
+"YCbCr (Chroma Only)",
+"Lab",
+"Lab (Luma/Chroma)",
+"Lab (Luma Only)",
+"Lab (Chroma Only)"
+]
+},
+{
+"type": "choice",
+"nom": "Keep Color Channels",
+"pos": 12,
+"defaut": 0,
+"choix": [
+"All",
+"Luminance Only (YCbCr)",
+"Luminance Only (Lab)",
+"Chrominances Only (CbCr)",
+"Chrominances Only (ab)"
+]
+},
+{
+"type": "float",
+"nom": "Smoothness",
+"pos": 13,
+"defaut": 0.7,
+"min": 0.0,
+"max": 5.0
+},
+{
+"type": "float",
+"nom": "Also Match Gradients",
+"pos": 14,
+"defaut": 1.0,
+"min": 0.0,
+"max": 5.0
+},
+{
+"type": "choice",
+"nom": "Init. Type",
+"pos": 15,
+"defaut": 0,
+"choix": [
+"Best Match",
+"Identity",
+"Randomized"
+]
+},
+{
+"type": "choice",
+"nom": "Init. Resolution",
+"pos": 16,
+"defaut": 1,
+"choix": [
+"8px",
+"16px",
+"32px",
+"64px",
+"128px",
+"256px"
+]
+},
+{
+"type": "float",
+"nom": "Init. With High Gradients Only",
+"pos": 17,
+"defaut": 0.0,
+"min": 0.0,
+"max": 100.0
+},
+{
+"type": "int",
+"nom": "Patch Size for Analysis",
+"pos": 18,
+"defaut": 5,
+"min": 2,
+"max": 16
+},
+{
+"type": "int",
+"nom": "Patch Size for Synthesis",
+"pos": 19,
+"defaut": 5,
+"min": 2,
+"max": 16
+},
+{
+"type": "int",
+"nom": "Patch Size for Synthesis (Final)",
+"pos": 20,
+"defaut": 7,
+"min": 2,
+"max": 16
+},
+{
+"type": "int",
+"nom": "Number of Matches (Finest)",
+"pos": 21,
+"defaut": 1,
+"min": 0,
+"max": 10
+},
+{
+"type": "int",
+"nom": "Number of Matches (Coarsest)",
+"pos": 22,
+"defaut": 30,
+"min": 0,
+"max": 200
+},
+{
+"type": "int",
+"nom": "Penalize Patch Repetitions",
+"pos": 23,
+"defaut": 2,
+"min": 0,
+"max": 300
+},
+{
+"type": "float",
+"nom": "Matching Precision (Smaller Is Faster)",
+"pos": 24,
+"defaut": 2.0,
+"min": 0.0,
+"max": 10.0
+},
+{
+"type": "float",
+"nom": "Scale Factor",
+"pos": 25,
+"defaut": 1.85,
+"min": 1.1,
+"max": 4.0
+},
+{
+"type": "int",
+"nom": "Skip Finest Scales",
+"pos": 26,
+"defaut": 0,
+"min": 0,
+"max": 3
+}
+],
+"calques_min": 2
+},
+{
 "commande": "samj_TensorTest",
 "nom": "Tensor Test",
 "categorie": "Artistic",
@@ -19790,6 +20105,77 @@
 ]
 }
 ]
+},
+{
+"commande": "fx_clut_from_ab",
+"nom": "CLUT from After - Before Layers",
+"categorie": "Colors",
+"mode_entree": null,
+"description": "What is this filter for? This filter requires at least two input layers to work properly. It assumes you have an input top layer A and a base layer B such that A and B both represent the same image but with only color variations (typically A has been obtained from B using the color curves tool). This filter is then able to estimate and outputs a color HaldCLUT H so that applying H on the base laye",
+"parametres": [
+{
+"type": "choice",
+"nom": "Output Mode",
+"pos": 1,
+"defaut": 0,
+"choix": [
+"Replace Layer with CLUT",
+"Insert New CLUT Layer",
+"Save CLUT as .cube or .png File"
+]
+},
+{
+"type": "choice",
+"nom": "Output CLUT Resolution",
+"pos": 2,
+"defaut": 4,
+"choix": [
+"16",
+"25",
+"36",
+"49",
+"64",
+"81",
+"100",
+"121",
+"144",
+"169",
+"225",
+"256"
+]
+},
+{
+"type": "choice",
+"nom": "CLUT Format",
+"pos": 3,
+"defaut": 0,
+"choix": [
+"Hald CLUT",
+"RGB LUT"
+]
+},
+{
+"type": "folder",
+"nom": "Output Folder",
+"pos": 4,
+"defaut": ""
+},
+{
+"type": "text",
+"nom": "Output Filename",
+"pos": 5,
+"defaut": "output.cube"
+},
+{
+"type": "float",
+"nom": "Influence of Color Samples (%)",
+"pos": 6,
+"defaut": 50.0,
+"min": 0.0,
+"max": 100.0
+}
+],
+"calques_min": 2
 },
 {
 "commande": "iain_cmyk_tone_p",
@@ -42609,6 +42995,97 @@
 ]
 },
 {
+"commande": "fx_jfif_fake",
+"nom": "Fake JFIF (JPEG) Encoder",
+"categorie": "Degradations",
+"mode_entree": null,
+"description": "A fake jfif encoder.",
+"parametres": [
+{
+"type": "int",
+"nom": "Quality (%)",
+"pos": 1,
+"defaut": 50,
+"min": 1,
+"max": 100
+},
+{
+"type": "choice",
+"nom": "Encoding",
+"pos": 2,
+"defaut": 0,
+"choix": [
+"442",
+"424",
+"422"
+]
+},
+{
+"type": "float",
+"nom": "Power",
+"pos": 3,
+"defaut": 0.0,
+"min": 0.0,
+"max": 5.0
+},
+{
+"type": "float",
+"nom": "Colour Distortion",
+"pos": 4,
+"defaut": 1.25,
+"min": 0.0,
+"max": 10.0
+},
+{
+"type": "int",
+"nom": "Max Tile Error Length",
+"pos": 5,
+"defaut": 5,
+"min": 1,
+"max": 10
+},
+{
+"type": "float",
+"nom": "Persistent Tile Error Power",
+"pos": 6,
+"defaut": 0.25,
+"min": 0.0,
+"max": 1.0
+},
+{
+"type": "choice",
+"nom": "Preview Type",
+"pos": 7,
+"defaut": 0,
+"choix": [
+"Full",
+"Forward Horizontal",
+"Forward Vertical",
+"Backward Horizontal",
+"Backward Vertical",
+"Duplicate Top",
+"Duplicate Left",
+"Duplicate Bottom",
+"Duplicate Right",
+"Duplicate Horizontal",
+"Duplicate Vertical",
+"Checkered",
+"Checkered Inverse"
+]
+},
+{
+"type": "point",
+"nom": "Preview Split",
+"pos": 8,
+"defaut": [
+50.0,
+50.0
+]
+}
+],
+"calques_min": 2
+},
+{
 "commande": "fx_qam_glitch",
 "nom": "Faux-QAM Glitch",
 "categorie": "Degradations",
@@ -55853,6 +56330,24 @@
 ]
 },
 {
+"commande": "fx_gcd_blend_multiscale",
+"nom": "Blend [Multiscale]",
+"categorie": "Garagecoder",
+"mode_entree": null,
+"description": "Alpha blend with multiscale laplacian filter",
+"parametres": [
+{
+"type": "int",
+"nom": "Scales",
+"pos": 1,
+"defaut": 5,
+"min": 1,
+"max": 10
+}
+],
+"calques_min": 2
+},
+{
 "commande": "fx_gcd_canny",
 "nom": "Canny Edge Detection",
 "categorie": "Garagecoder",
@@ -56673,6 +57168,62 @@
 ]
 },
 {
+"commande": "fx_gcd_color_spot_matching",
+"nom": "Transfer Colors [Curves]",
+"categorie": "Garagecoder",
+"mode_entree": null,
+"description": "Use color curves to match the target to the source",
+"parametres": [
+{
+"type": "point",
+"nom": "Source",
+"pos": 1,
+"defaut": [
+75.0,
+75.0
+]
+},
+{
+"type": "point",
+"nom": "Target",
+"pos": 3,
+"defaut": [
+25.0,
+25.0
+]
+},
+{
+"type": "choice",
+"nom": "Chromacity Range",
+"pos": 5,
+"defaut": 1,
+"choix": [
+"Global",
+"Wide",
+"Narrow"
+]
+},
+{
+"type": "choice",
+"nom": "Preview",
+"pos": 6,
+"defaut": 0,
+"choix": [
+"Vertical",
+"Horizontal",
+"Layers"
+]
+},
+{
+"type": "bool",
+"nom": "Swap Layers",
+"pos": 7,
+"defaut": false
+}
+],
+"calques_min": 2
+},
+{
 "commande": "fx_gcd_undo_unsharp",
 "nom": "Undo Unsharp Mask",
 "categorie": "Garagecoder",
@@ -56962,6 +57513,39 @@
 "parametres": []
 },
 {
+"commande": "gtutor_blur_img",
+"nom": "Blur by Color",
+"categorie": "Gmic Tutorials",
+"mode_entree": null,
+"description": "Author: Garry R. Osgood. Latest update: 2014/08/30.",
+"parametres": [
+{
+"type": "choice",
+"nom": "Range",
+"pos": 1,
+"defaut": 3,
+"choix": [
+"XL",
+"VL",
+"L",
+"N",
+"M",
+"VM",
+"XM"
+]
+},
+{
+"type": "float",
+"nom": "Amplitude",
+"pos": 2,
+"defaut": 0.5,
+"min": 0.0,
+"max": 1.0
+}
+],
+"calques_min": 2
+},
+{
 "commande": "iain_smooth_tutorial",
 "nom": "Anisotropic Tutorial",
 "categorie": "Iain Fergusson",
@@ -57226,6 +57810,62 @@
 "max": 50.0
 }
 ]
+},
+{
+"commande": "exfusion3",
+"nom": "Exfusion3",
+"categorie": "Iain Fergusson",
+"mode_entree": null,
+"description": "Pyramid levels are calculated automatically, but you can reduce the number of pyramid levels to save memory. You can choose how the base level is fused, by using weight maps like normal, or by using a median of the image stack",
+"parametres": [
+{
+"type": "float",
+"nom": "Contrast Bias",
+"pos": 1,
+"defaut": 0.3,
+"min": 0.0,
+"max": 1.0
+},
+{
+"type": "float",
+"nom": "Saturation Bias",
+"pos": 2,
+"defaut": 0.3,
+"min": 0.0,
+"max": 1.0
+},
+{
+"type": "float",
+"nom": "Exposure Sigma",
+"pos": 3,
+"defaut": 0.2,
+"min": 0.0,
+"max": 1.0
+},
+{
+"type": "float",
+"nom": "Exposure Bias",
+"pos": 4,
+"defaut": 0.3,
+"min": 0.0,
+"max": 1.0
+},
+{
+"type": "int",
+"nom": "Maxlevels Adjust",
+"pos": 5,
+"defaut": -1,
+"min": -5,
+"max": 0
+},
+{
+"type": "bool",
+"nom": "Base Level Median Stack",
+"pos": 6,
+"defaut": false
+}
+],
+"calques_min": 3
 },
 {
 "commande": "exfusion5",
@@ -59653,6 +60293,34 @@
 "defaut": true
 }
 ]
+},
+{
+"commande": "jeje_deconvolve",
+"nom": "Deconvolve",
+"categorie": "JéJé",
+"mode_entree": null,
+"description": "Need two layers (top layer is the blur)Author : Jérôme Boulanger. Latest update: 2016/22/02.",
+"parametres": [
+{
+"type": "int",
+"nom": "Iterations",
+"pos": 1,
+"defaut": 20,
+"min": 1,
+"max": 100
+},
+{
+"type": "choice",
+"nom": "Algorithm",
+"pos": 2,
+"defaut": 0,
+"choix": [
+"Richardson-Lucy",
+"Gold-Meinel"
+]
+}
+],
+"calques_min": 2
 },
 {
 "commande": "jeje_zernike_preview",
@@ -73958,7 +74626,7 @@
 "type": "float",
 "nom": "A Max. Ded. Aléa.",
 "pos": 23,
-"defaut": 128.0,
+"defaut": 127.0,
 "min": -128.0,
 "max": 127.0
 },
@@ -73974,7 +74642,7 @@
 "type": "float",
 "nom": "B Max. Ded. Aléa.",
 "pos": 25,
-"defaut": 128.0,
+"defaut": 127.0,
 "min": -128.0,
 "max": 127.0
 },
@@ -75478,7 +76146,7 @@
 "type": "int",
 "nom": "Outline (px)",
 "pos": 3,
-"defaut": 0,
+"defaut": 1,
 "min": 1,
 "max": 16
 },
@@ -78810,6 +79478,30 @@
 ]
 }
 ]
+},
+{
+"commande": "fx_compose_graphixcolor",
+"nom": "GraphiX Colors",
+"categorie": "PhotoComix",
+"mode_entree": null,
+"description": "This filter needs two layers to work properly. Set the Input layers option to handle multiple input layers.",
+"parametres": [
+{
+"type": "float",
+"nom": "Opacity",
+"pos": 1,
+"defaut": 1.0,
+"min": 0.0,
+"max": 1.0
+},
+{
+"type": "bool",
+"nom": "Revert Layers",
+"pos": 2,
+"defaut": false
+}
+],
+"calques_min": 2
 },
 {
 "commande": "fx_compose_heavyscreen",
@@ -98277,7 +98969,7 @@
 "type": "int",
 "nom": "Sharpen",
 "pos": 45,
-"defaut": 0,
+"defaut": 200,
 "min": 200,
 "max": 400
 },
@@ -100385,7 +101077,7 @@
 "type": "float",
 "nom": "Background",
 "pos": 2,
-"defaut": 1.0,
+"defaut": 10.0,
 "min": 10.0,
 "max": 100.0
 },
@@ -110525,7 +111217,7 @@
 "type": "int",
 "nom": "Star Branches",
 "pos": 100,
-"defaut": 3,
+"defaut": 5,
 "min": 5,
 "max": 100
 },
@@ -115342,7 +116034,7 @@
 "type": "int",
 "nom": "Normalization Convolution",
 "pos": 18,
-"defaut": 0,
+"defaut": 1,
 "min": 1,
 "max": 500
 },
@@ -116606,7 +117298,7 @@
 "type": "int",
 "nom": "Star Branches",
 "pos": 27,
-"defaut": 3,
+"defaut": 5,
 "min": 5,
 "max": 100
 },
@@ -123467,6 +124159,678 @@
 ]
 },
 {
+"commande": "fx_vibrato",
+"nom": "Vibrato",
+"categorie": "Reptorian",
+"mode_entree": null,
+"description": "This is the advanced version of the Vibrato filter. If you do want to manipulate multiple channels at once, use Vibrato - Basic filter. Note: Disable channel mulplication for non-transparent images.",
+"parametres": [
+{
+"type": "choice",
+"nom": "Colour Space",
+"pos": 1,
+"defaut": 0,
+"choix": [
+"RGB",
+"CMY",
+"HSI",
+"HSL",
+"HSV",
+"LAB",
+"LCH",
+"YCbCr",
+"YCbCr-Glic",
+"YUV",
+"YIQ",
+"XYZ",
+"Bayer"
+]
+},
+{
+"type": "bool",
+"nom": "Manipulate Multiple Channels at Once?",
+"pos": 2,
+"defaut": true
+},
+{
+"type": "bool",
+"nom": "Process Channel 1?",
+"pos": 3,
+"defaut": true
+},
+{
+"type": "bool",
+"nom": "Process Channel 2?",
+"pos": 4,
+"defaut": true
+},
+{
+"type": "bool",
+"nom": "Process Channel 3?",
+"pos": 5,
+"defaut": true
+},
+{
+"type": "bool",
+"nom": "Process Alpha Channel?",
+"pos": 6,
+"defaut": true
+},
+{
+"type": "bool",
+"nom": "Inherit Alpha?",
+"pos": 7,
+"defaut": true
+},
+{
+"type": "bool",
+"nom": "X-Orientation",
+"pos": 8,
+"defaut": true
+},
+{
+"type": "bool",
+"nom": "Y-Orientation",
+"pos": 9,
+"defaut": true
+},
+{
+"type": "float",
+"nom": "U- Factor",
+"pos": 10,
+"defaut": 0.85,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "V- Factor",
+"pos": 11,
+"defaut": 0.85,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "X-Scale Factor",
+"pos": 12,
+"defaut": 1.0,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "Y-Scale Factor",
+"pos": 13,
+"defaut": 1.0,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "XY-Scale Factor",
+"pos": 14,
+"defaut": 1.0,
+"min": 0.1,
+"max": 3.0
+},
+{
+"type": "float",
+"nom": "Percentage-Based X Pixel Shift",
+"pos": 15,
+"defaut": 0.0,
+"min": -200.0,
+"max": 200.0
+},
+{
+"type": "float",
+"nom": "Percentage-Based Y Pixel Shift",
+"pos": 16,
+"defaut": 0.0,
+"min": -200.0,
+"max": 200.0
+},
+{
+"type": "float",
+"nom": "Elevation",
+"pos": 17,
+"defaut": 0.7,
+"min": -100.0,
+"max": 100.0
+},
+{
+"type": "bool",
+"nom": "Multiply Blending",
+"pos": 18,
+"defaut": false
+},
+{
+"type": "bool",
+"nom": "Invert Vibrato",
+"pos": 19,
+"defaut": false
+},
+{
+"type": "float",
+"nom": "Vibrato Blending Factor",
+"pos": 20,
+"defaut": 100.0,
+"min": 0.0,
+"max": 100.0
+},
+{
+"type": "float",
+"nom": "Channel Influence Factor",
+"pos": 21,
+"defaut": 1.0,
+"min": -8.0,
+"max": 8.0
+},
+{
+"type": "float",
+"nom": "Final Channel Modulos Multiplication Factor",
+"pos": 22,
+"defaut": 1.0,
+"min": 1.0,
+"max": 32.0
+},
+{
+"type": "bool",
+"nom": "Process Channel?",
+"pos": 23,
+"defaut": true
+},
+{
+"type": "bool",
+"nom": "X-Orientation",
+"pos": 24,
+"defaut": true
+},
+{
+"type": "bool",
+"nom": "Y-Orientation",
+"pos": 25,
+"defaut": true
+},
+{
+"type": "float",
+"nom": "U-Factor",
+"pos": 26,
+"defaut": 0.85,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "V-Factor",
+"pos": 27,
+"defaut": 0.85,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "X-Scale Factor",
+"pos": 28,
+"defaut": 1.0,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "Y-Scale Factor",
+"pos": 29,
+"defaut": 1.0,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "XY-Scale Factor",
+"pos": 30,
+"defaut": 1.0,
+"min": 0.1,
+"max": 3.0
+},
+{
+"type": "float",
+"nom": "Percentage-Based X Pixel Shift",
+"pos": 31,
+"defaut": 0.0,
+"min": -200.0,
+"max": 200.0
+},
+{
+"type": "float",
+"nom": "Percentage-Based Y Pixel Shift",
+"pos": 32,
+"defaut": 0.0,
+"min": -200.0,
+"max": 200.0
+},
+{
+"type": "float",
+"nom": "Elevation",
+"pos": 33,
+"defaut": 0.7,
+"min": -100.0,
+"max": 100.0
+},
+{
+"type": "bool",
+"nom": "Multiply Blending",
+"pos": 34,
+"defaut": false
+},
+{
+"type": "bool",
+"nom": "Invert Vibrato",
+"pos": 35,
+"defaut": false
+},
+{
+"type": "float",
+"nom": "Vibrato Blending Factor",
+"pos": 36,
+"defaut": 100.0,
+"min": 0.0,
+"max": 100.0
+},
+{
+"type": "float",
+"nom": "Channel Influence Factor",
+"pos": 37,
+"defaut": 1.0,
+"min": -8.0,
+"max": 8.0
+},
+{
+"type": "float",
+"nom": "Final Channel Modulos Multiplication Factor",
+"pos": 38,
+"defaut": 1.0,
+"min": 1.0,
+"max": 32.0
+},
+{
+"type": "bool",
+"nom": "Process Channel?",
+"pos": 39,
+"defaut": true
+},
+{
+"type": "bool",
+"nom": "X-Orientation",
+"pos": 40,
+"defaut": true
+},
+{
+"type": "bool",
+"nom": "Y-Orientation",
+"pos": 41,
+"defaut": true
+},
+{
+"type": "float",
+"nom": "U-Factor",
+"pos": 42,
+"defaut": 0.85,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "V-Factor",
+"pos": 43,
+"defaut": 0.85,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "X-Scale Factor",
+"pos": 44,
+"defaut": 1.0,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "Y-Scale Factor",
+"pos": 45,
+"defaut": 1.0,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "XY-Scale Factor",
+"pos": 46,
+"defaut": 1.0,
+"min": 0.1,
+"max": 3.0
+},
+{
+"type": "float",
+"nom": "Percentage-Based X Pixel Shift",
+"pos": 47,
+"defaut": 0.0,
+"min": -200.0,
+"max": 200.0
+},
+{
+"type": "float",
+"nom": "Percentage-Based Y Pixel Shift",
+"pos": 48,
+"defaut": 0.0,
+"min": -200.0,
+"max": 200.0
+},
+{
+"type": "float",
+"nom": "Elevation",
+"pos": 49,
+"defaut": 0.7,
+"min": -100.0,
+"max": 100.0
+},
+{
+"type": "bool",
+"nom": "Multiply Blending",
+"pos": 50,
+"defaut": false
+},
+{
+"type": "bool",
+"nom": "Invert Vibrato",
+"pos": 51,
+"defaut": false
+},
+{
+"type": "float",
+"nom": "Vibrato Blending Factor",
+"pos": 52,
+"defaut": 100.0,
+"min": 0.0,
+"max": 100.0
+},
+{
+"type": "float",
+"nom": "Channel Influence Factor",
+"pos": 53,
+"defaut": 1.0,
+"min": -8.0,
+"max": 8.0
+},
+{
+"type": "float",
+"nom": "Final Channel Modulos Multiplication Factor",
+"pos": 54,
+"defaut": 1.0,
+"min": 1.0,
+"max": 32.0
+},
+{
+"type": "bool",
+"nom": "Process Channel?",
+"pos": 55,
+"defaut": true
+},
+{
+"type": "bool",
+"nom": "X-Orientation",
+"pos": 56,
+"defaut": true
+},
+{
+"type": "bool",
+"nom": "Y-Orientation",
+"pos": 57,
+"defaut": true
+},
+{
+"type": "float",
+"nom": "U-Factor",
+"pos": 58,
+"defaut": 0.85,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "V-Factor",
+"pos": 59,
+"defaut": 0.85,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "X-Scale Factor",
+"pos": 60,
+"defaut": 1.0,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "Y-Scale Factor",
+"pos": 61,
+"defaut": 1.0,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "XY-Scale Factor",
+"pos": 62,
+"defaut": 1.0,
+"min": 0.1,
+"max": 3.0
+},
+{
+"type": "float",
+"nom": "Percentage-Based X Pixel Shift",
+"pos": 63,
+"defaut": 0.0,
+"min": -200.0,
+"max": 200.0
+},
+{
+"type": "float",
+"nom": "Percentage-Based Y Pixel Shift",
+"pos": 64,
+"defaut": 0.0,
+"min": -200.0,
+"max": 200.0
+},
+{
+"type": "float",
+"nom": "Elevation",
+"pos": 65,
+"defaut": 0.7,
+"min": -100.0,
+"max": 100.0
+},
+{
+"type": "bool",
+"nom": "Multiply Blending",
+"pos": 66,
+"defaut": false
+},
+{
+"type": "bool",
+"nom": "Invert Vibrato",
+"pos": 67,
+"defaut": false
+},
+{
+"type": "float",
+"nom": "Vibrato Blending Factor",
+"pos": 68,
+"defaut": 100.0,
+"min": 0.0,
+"max": 100.0
+},
+{
+"type": "float",
+"nom": "Channel Influence Factor",
+"pos": 69,
+"defaut": 1.0,
+"min": -8.0,
+"max": 8.0
+},
+{
+"type": "float",
+"nom": "Final Channel Modulos Multiplication Factor",
+"pos": 70,
+"defaut": 1.0,
+"min": 1.0,
+"max": 32.0
+},
+{
+"type": "bool",
+"nom": "Process Channel?",
+"pos": 71,
+"defaut": false
+},
+{
+"type": "bool",
+"nom": "X-Orientation",
+"pos": 72,
+"defaut": true
+},
+{
+"type": "bool",
+"nom": "Y-Orientation",
+"pos": 73,
+"defaut": true
+},
+{
+"type": "float",
+"nom": "U-Factor",
+"pos": 74,
+"defaut": 0.85,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "V-Factor",
+"pos": 75,
+"defaut": 0.85,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "X-Scale Factor",
+"pos": 76,
+"defaut": 1.0,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "Y-Scale Factor",
+"pos": 77,
+"defaut": 1.0,
+"min": 0.1,
+"max": 15.0
+},
+{
+"type": "float",
+"nom": "XY-Scale Factor",
+"pos": 78,
+"defaut": 1.0,
+"min": 0.1,
+"max": 3.0
+},
+{
+"type": "float",
+"nom": "Percentage-Based X Pixel Shift",
+"pos": 79,
+"defaut": 0.0,
+"min": -200.0,
+"max": 200.0
+},
+{
+"type": "float",
+"nom": "Percentage-Based Y Pixel Shift",
+"pos": 80,
+"defaut": 0.0,
+"min": -200.0,
+"max": 200.0
+},
+{
+"type": "float",
+"nom": "Elevation",
+"pos": 81,
+"defaut": 0.7,
+"min": -100.0,
+"max": 100.0
+},
+{
+"type": "bool",
+"nom": "Multiply Blending",
+"pos": 82,
+"defaut": true
+},
+{
+"type": "bool",
+"nom": "Invert Vibrato",
+"pos": 83,
+"defaut": false
+},
+{
+"type": "float",
+"nom": "Vibrato Blending Factor",
+"pos": 84,
+"defaut": 100.0,
+"min": 0.0,
+"max": 100.0
+},
+{
+"type": "float",
+"nom": "Channel Influence Factor",
+"pos": 85,
+"defaut": 1.0,
+"min": -8.0,
+"max": 8.0
+},
+{
+"type": "float",
+"nom": "Final Channel Modulos Multiplication Factor",
+"pos": 86,
+"defaut": 1.0,
+"min": 1.0,
+"max": 32.0
+},
+{
+"type": "choice",
+"nom": "Preview Type",
+"pos": 87,
+"defaut": 0,
+"choix": [
+"Full",
+"Forward Horizontal",
+"Forward Vertical",
+"Backward Horizontal",
+"Backward Vertical",
+"Duplicate Top",
+"Duplicate Left",
+"Duplicate Bottom",
+"Duplicate Right",
+"Duplicate Horizontal",
+"Duplicate Vertical",
+"Checkered",
+"Checkered Inverse"
+]
+}
+],
+"calques_min": 2
+},
+{
 "commande": "fx_rep_w_rgb82gray",
 "nom": "Weighted RGB To Grayscale",
 "categorie": "Reptorian",
@@ -123575,6 +124939,46 @@
 ]
 }
 ]
+},
+{
+"commande": "rep_z_render",
+"nom": "Z-Time",
+"categorie": "Reptorian",
+"mode_entree": null,
+"description": "Z-Time Rendering is a filter that utilize the value of a layer to represent the frame where frames are interpolated and normalized to the value of that layer. In other word, the reference layer can be seen as a representative of time.Note:Try to use a gradient for top or bottom layer depending on option you use. Z-Depth Values is recommended to be altered when using float image as reference. Use v",
+"parametres": [
+{
+"type": "choice",
+"nom": "Layer to Use as Time Reference?",
+"pos": 1,
+"defaut": 0,
+"choix": [
+"Top Layer",
+"Bottom Layer"
+]
+},
+{
+"type": "int",
+"nom": "Z-Depth Values",
+"pos": 2,
+"defaut": 255,
+"min": 3,
+"max": 1024
+},
+{
+"type": "bool",
+"nom": "Mirror Frame Ordering?",
+"pos": 3,
+"defaut": false
+},
+{
+"type": "bool",
+"nom": "Separate Time by Channels?",
+"pos": 4,
+"defaut": false
+}
+],
+"calques_min": 3
 },
 {
 "commande": "plasma_transition",
@@ -125675,7 +127079,7 @@
 "type": "float",
 "nom": "Smoothness",
 "pos": 11,
-"defaut": 3.0,
+"defaut": 2.0,
 "min": 0.0,
 "max": 2.0
 },
@@ -130258,6 +131662,75 @@
 ]
 },
 {
+"commande": "gimp_recolorize_20130115_modifie",
+"nom": "Recolorize 20130115",
+"categorie": "Various",
+"mode_entree": null,
+"description": "Note : This filter needs two layers to work properly. The bottom layer can be a B&W or a colored image, while the top layer contains color patches that will be extrapolated in a smart way (edge-directed) to fill the entire image. At the end, you get a completely recolored image.",
+"parametres": [
+{
+"type": "float",
+"nom": "Douceur / Smoothness",
+"pos": 1,
+"defaut": 30.0,
+"min": 0.0,
+"max": 200.0
+},
+{
+"type": "choice",
+"nom": "Nuances/decompose",
+"pos": 2,
+"defaut": 0,
+"choix": [
+"Origine",
+"Canal Y De YUV",
+"Canal L De HSL 8",
+"Canal L De LCH",
+"Canal K De CMYK"
+]
+},
+{
+"type": "int",
+"nom": "Étendue / Normalize A",
+"pos": 3,
+"defaut": 0,
+"min": 0,
+"max": 255
+},
+{
+"type": "int",
+"nom": "Étendue / Normalize B",
+"pos": 4,
+"defaut": 255,
+"min": 0,
+"max": 255
+},
+{
+"type": "int",
+"nom": "Dégoulinade A / Extension Colors A",
+"pos": 5,
+"defaut": 0,
+"min": 0,
+"max": 20
+},
+{
+"type": "float",
+"nom": "Dégoulinade B / Extension Colors B",
+"pos": 6,
+"defaut": 0.0,
+"min": 0.0,
+"max": 10.0
+},
+{
+"type": "bool",
+"nom": "Précision",
+"pos": 7,
+"defaut": true
+}
+],
+"calques_min": 2
+},
+{
 "commande": "samj_Relief_A",
 "nom": "Relief A",
 "categorie": "Various",
@@ -132087,6 +133560,24 @@
 ]
 },
 {
+"commande": "fx_fourier_picture_watermark",
+"nom": "Fourier Picture Watermark",
+"categorie": "Zonderr",
+"mode_entree": null,
+"description": "Note : To make the watermark visible afterwards, use the 'Fourier Analysis' filter.",
+"parametres": [
+{
+"type": "float",
+"nom": "Relative Size",
+"pos": 1,
+"defaut": 0.2,
+"min": 0.1,
+"max": 0.5
+}
+],
+"calques_min": 2
+},
+{
 "commande": "mathmap_flag",
 "nom": "Mathmap Flag",
 "categorie": "Zonderr",
@@ -132138,35 +133629,27 @@
 ],
 "exclus": {
 "afre_gleam": "échec avec les réglages par défaut : [afre]>_<) softlight: Select images with the same dimensions.",
-"afre_halfhalf": "échec avec les réglages par défaut : [afre]>_<) halfhalf: Please select 2 images.",
 "exfusion": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./exfusion/*repeat/ *** Command 'l': Invalid selection '[-1--4]' (contains index -3, not in range -1...0).",
-"exfusion3": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./exfusion3/*repeat/ *** Command 'l': Invalid selection '[-1--3]' (contains index -2, not in range -1...0).",
 "fx_ExposureWeightMap": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_ExposureWeightMap/*if/ *** Unknown command or filename 'sub_BlurPyramid[0]'; did you mean 'Sub_BlurPyramid'?",
 "fx_OldSquiggly": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_OldSquiggly/fx_plasma/*substitute/ *** Unknown command or filename '6-8'; did you mean 'w8'?",
 "fx_SmoothSketch": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_SmoothSketch/blend/ *** Command 'check': Expression 'inrange($opacity,0,1)' is false.",
-"fx_clut_from_ab": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** At least two input layers are needed to run this filter.",
 "fx_colorize_interactive": "plus de 120 s avec les réglages par défaut",
-"fx_compose_graphixcolor": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_compose_graphixcolor/ *** Command 'k': Invalid selection '[-1,-3]' (contains index -1, not in range -2...1).",
 "fx_curves_interactive": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_curves_interactive/*if/x_color_curves/*foreach/*if/*if/ *** *** Error in ./fx_curves_interactive/*if/x_color_curves/*foreach/*if/*if/*thread0/x_select_function1d/",
 "fx_denoise": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_denoise/*repeat/denoise_cnn/*local/run/__run/nn_conv2d/ *** Command 'nn_conv2d': Invalid argument 'C0_CONV2,.,48,3,1,1,0,1,1,0,4'.",
 "fx_extract_foreground": "plus de 120 s avec les réglages par défaut",
 "fx_for_littbarski": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** No Palette File Specified!",
-"fx_fourier_picture_watermark": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_fourier_picture_watermark/ *** Item substitution '{1,w*0.2}': Invalid selection [1] (not in range -1...0).",
-"fx_gcd_blend_multiscale": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** This filter requires two input layers to function",
-"fx_gcd_color_spot_matching": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** This filter requires two input layers to function",
 "fx_gcd_crmt_tile": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_gcd_crmt_tile/_crmt_tiling_command/ *** Item substitution '{sind(A)=sin(A/180*pi);cosd(A)=(...)180*pi);[round(1/2*sqrt(3)*)]}': Unrecognized item 'sqrt(3)*' in ex",
 "fx_generate_random_portrait": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_generate_random_portrait/*if/+portrait/ *** Command 'input': Unable to load image file 'https://thispersondoesnotexist.com/' from network.",
-"fx_gmic_demos": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_gmic_demos/*local/foo/ *** Unknown command or filename 'x_'; did you mean 'x'?",
+"fx_gmic_demos": "plus de 120 s avec les réglages par défaut",
 "fx_import_image": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_import_image/ *** Command 'input': Unknown filename ''.",
 "fx_import_image_16": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** Command 'fx_import_image_16': Undefined argument '$1', in expression '$1' (for 11 arguments specified).",
 "fx_intarsia": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** Command 'fx_intarsia': Undefined argument '$1', in expression '$1' (for 8 arguments specified).",
 "fx_jfif": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_jfif/ *** Command 'rm': Invalid selection '[,1,2]' (malformed item ',1,2').",
-"fx_jfif_fake": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** Command 'output': File '…/fx_jfif_fake/sortie.png', instance list (0,(nil)) is empty.",
 "fx_karo_cimg_nlmeans": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** executable use_nlmeans not found in PATH, status = 32512!! Returning!!",
 "fx_karo_cimg_skel": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** executable use_skeleton not found in PATH, status = 32512!! Returning!!",
-"fx_karo_pink": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_karo_pink/*if/apply_channels/_apply_channels/*foreach/ *** Command '_ac': [instance(64,64,1,3,0x5556279edc00,shared)] gmic<float32>::assign(): Invalid assignment ",
+"fx_karo_pink": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_karo_pink/*if/apply_channels/_apply_channels/*foreach/ *** Command '_ac': [instance(64,64,1,3,0x5556593a7430,shared)] gmic<float32>::assign(): Invalid assignment ",
 "fx_karo_pink_bianca": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** Executable (pink.)asf(.exe) not found in PATH, status = 32512!! Returning!!",
-"fx_karo_pink_bin": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_karo_pink_bin/apply_channels/_apply_channels/*foreach/ *** Command '_ac': [instance(64,64,1,3,0x5555a9e62230,shared)] gmic<float32>::assign(): Invalid assignment ",
+"fx_karo_pink_bin": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_karo_pink_bin/apply_channels/_apply_channels/*foreach/ *** Command '_ac': [instance(64,64,1,3,0x55566f653a50,shared)] gmic<float32>::assign(): Invalid assignment ",
 "fx_mask_color": "plus de 120 s avec les réglages par défaut",
 "fx_morph_interactive": "plus de 120 s avec les réglages par défaut",
 "fx_ncee": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_ncee/*foreach/rep_ncee/*local/ *** Unknown command or filename ''; did you mean '%'?",
@@ -132181,16 +133664,12 @@
 "fx_rep_rpgtiler_noniso": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** Command 'fx_rep_rpgtiler_noniso': Undefined argument '$21', in expression '$21' (for 22 arguments specified).",
 "fx_rep_self_referential_formula": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_rep_self_referential_formula/ *** Unknown command or filename ''; did you mean '%'?",
 "fx_rep_x_graphical_tiling": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_rep_x_graphical_tiling/*if/rep_x_graphical_tiling/ *** Command 'pass': Invalid selection '[1--1]' (contains index 1, not in range -1...0).",
-"fx_stylize": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** At least two layers are required in this mode.",
 "fx_texture_afre_broken": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_texture_afre_broken/*repeat/*local/*local/*local/*if/ *** Unknown command or filename 'y50_afre'.",
 "fx_tk_retouch": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_tk_retouch/*repeat/*local/(...)/*repeat/compose_softlight/*repeat/*local/ *** Command 'to_colormode': Image [1] is not a G,GA,RGB or RGBA image (7 channels).",
-"fx_vibrato": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./fx_vibrato/*if/*if/ *** Command 'vibrato': Invalid selection '[1]' (contains index 1, not in range -1...0).",
 "fx_warp_interactive": "plus de 120 s avec les réglages par défaut",
 "fx_watermark_visible": "paramètre non pris en charge (texte par défaut non pris en charge)",
 "gcd_layers": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./gcd_layers/*local/*if/ *** Command 'name': Number of arguments (4) cannot be higher than the number of images in the selection (1).",
 "gcd_stereo_vid": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** Command 'gcd_stereo_vid': Undefined argument '$1', in expression '$1' (for 12 arguments specified).",
-"gimp_recolorize_20130115_modifie": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./gimp_recolorize_20130115_modifie/ *** Command 'rv': Invalid selection '[-2,-1]' (contains index -1, not in range -1...0).",
-"gtutor_blur_img": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./gtutor_blur_img/ *** Command 'l': Invalid selection '[-2,-1]' (contains index -1, not in range -1...0).",
 "gui_rep_objvf": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** Variance>0==F",
 "gui_rep_recc": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** Use Export Button to export color curve map! This filter does nothing on host!",
 "gui_rep_regm": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** Use Export Button to export gradient! This filter does nothing on host!",
@@ -132199,11 +133678,9 @@
 "iain_halftone_shapes": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./iain_halftone_shapes/ *** Unknown command or filename '[-1]x-1'; did you mean '%'?",
 "iain_hearttone": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./iain_hearttone/ *** Unknown command or filename '[-1]x0'; did you mean '%'?",
 "iain_savenoiseprint": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./iain_savenoiseprint/ *** Command 'l': Invalid selection '[0,3]' (contains index 3, not in range -1...0).",
-"jeje_deconvolve": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./jeje_deconvolve/*if/deconvolve_richardsonlucy/ *** Command 'pass': Invalid selection '[1]' (contains index 1, not in range -1...0).",
 "jeje_render3d": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** Command 'jeje_render3d': Undefined argument '$1', in expression '$1' (for 17 arguments specified).",
 "pr_scpat": "plus de 120 s avec les réglages par défaut",
-"pr_streeze": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./pr_streeze/*foreach/ *** Command 's': [instance(64,64,1,3,0x5555b4b2d7a0,shared)] gmic<float32>::get_split(): Instance cannot be split along x-axis into 101 blocks.",
-"rep_z_render": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./ *** You need at least 3 images!",
+"pr_streeze": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./pr_streeze/*foreach/ *** Command 's': [instance(64,64,1,3,0x555639b1efa0,shared)] gmic<float32>::get_split(): Instance cannot be split along x-axis into 101 blocks.",
 "samj_Courtepointe": "plus de 120 s avec les réglages par défaut",
 "samj_Filtres_Sur_Tuiles_V2": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./samj_Filtres_Sur_Tuiles_V2/*foreach/*if/ *** Command 'normalize': Invalid argument '0'.",
 "samj_Layers_To_PNG": "échec avec les réglages par défaut : gmic.GmicException: *** Error in ./samj_Layers_To_PNG/ *** Command 'o': gmic::fopen(): Failed to open file '~/.config/gmic//samj_Layers.png' with mode 'wb'.",

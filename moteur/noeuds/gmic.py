@@ -11,7 +11,11 @@ Le catalogue est versionné avec le code ; après une mise à jour de gmic-py :
     uv run cli.py catalogue-gmic
 
 Chaque filtre s'applique à chaque calque séparément (en parallèle), sauf les
-filtres prévus pour plusieurs calques à la fois, qui reçoivent toute la liste.
+filtres prévus pour plusieurs calques à la fois, qui reçoivent toute la liste :
+ceux dont la ligne `#@gui` le dit (mode d'entrée), et ceux qui échouent sur
+une image seule mais marchent avec deux ou trois (`calques_min` du
+catalogue : dans le greffon de GIMP, c'est l'utilisateur qui leur donne
+plusieurs calques).
 """
 
 import hashlib
@@ -70,7 +74,11 @@ class FiltreGmic(TypeNoeud):
         groupe = "G'MIC" if filtre["categorie"] in CATEGORIES_PRINCIPALES else "G'MIC communauté"
         self.categorie = f"{groupe} · {filtre['categorie']}"
         self.description = filtre.get("description", "")
-        self.multi_calques = bool(set(filtre.get("mode_entree") or "") & MODES_MULTI_CALQUES)
+        self.calques_min = int(filtre.get("calques_min") or 1)
+        self.multi_calques = bool(set(filtre.get("mode_entree") or "") & MODES_MULTI_CALQUES) or self.calques_min > 1
+        if filtre.get("calques_min"):
+            self.description = (f"{self.description} " if self.description else "") + (
+                f"Prend au moins {self.calques_min} images, dans l'ordre des flèches de son entrée.")
         self._arguments = []  # (clé du réglage ou None, valeur fixe, type)
         reglages, cles = [], set()
         for p in filtre["parametres"]:
@@ -305,12 +313,19 @@ def _parametre(p):
         propre["visible"] = False
     if t in ("float", "int"):  # float() refuse les bornes données par une expression
         convertir = float if t == "float" else (lambda v: int(float(v)))
-        propre.update(defaut=convertir(p["default"]), min=convertir(p["min"]), max=convertir(p["max"]))
+        bas, haut = sorted((convertir(p["min"]), convertir(p["max"])))
+        # une valeur par défaut hors des bornes (« float(-10,0,10) ») est
+        # ramenée dedans, comme le fait le greffon de GIMP : sinon le réglage
+        # serait refusé au premier enregistrement de la toile
+        propre.update(defaut=min(max(convertir(p["default"]), bas), haut), min=bas, max=haut)
     elif t == "bool":
         propre["defaut"] = p.get("default", "0") not in ("0", "", "false")
     elif t == "choice":
         choix = [c for _, c in sorted(p["choices"].items(), key=lambda kv: int(kv[0]))]
-        propre.update(defaut=int(p.get("default") or 0), choix=choix)
+        defaut = int(p.get("default") or 0)
+        # un choix par défaut hors de la liste (« choice("444","442") » : G'MIC
+        # lit 444 comme le rang du choix par défaut) devient le premier
+        propre.update(defaut=defaut if 0 <= defaut < len(choix) else 0, choix=choix)
     elif t == "color":
         propre["defaut"] = [int(float(v)) for v in p["default"].split(",")]
     elif t == "point":
@@ -336,8 +351,12 @@ gmic.Gmic().run(sys.argv[1])
 
 def tester_filtres(filtres, delai=120):
     """Lance chaque filtre avec ses réglages par défaut sur un recadrage de
-    64 × 64 px de l'exemple du pont ; retourne {commande: raison} des échecs
-    (erreur, aucune image produite, plus de `delai` secondes)."""
+    64 × 64 px de l'exemple du pont (deux copies pour un filtre à plusieurs
+    calques). Un filtre qui échoue est réessayé avec deux images différentes,
+    puis trois (d'autres morceaux de l'exemple) : beaucoup de filtres de
+    fusion ne déclarent pas qu'ils en prennent plusieurs. Retourne ({commande: raison} des échecs
+    (erreur, aucune image produite, plus de `delai` secondes), {commande:
+    nombre d'images} des filtres qui ne marchent qu'avec plusieurs)."""
     import subprocess
     import sys
     import tempfile
@@ -346,39 +365,56 @@ def tester_filtres(filtres, delai=120):
     from PIL import Image
 
     racine = Path(ip.__file__).resolve().parent
-    echecs = {}
+    echecs, plusieurs = {}, {}
     with tempfile.TemporaryDirectory() as temporaire:
-        image = Path(temporaire) / "essai.png"
+        images = [Path(temporaire) / nom for nom in ("essai.png", "essai2.png", "essai3.png")]
         with Image.open(racine / "exemples" / "pont.png") as img:
-            img.convert("RGB").crop((300, 150, 364, 214)).save(image)
+            img = img.convert("RGB")
+            img.crop((300, 150, 364, 214)).save(images[0])
+            # deux autres images de même taille, différentes de la première
+            img.crop((100, 100, 164, 164)).save(images[1])
+            img.crop((300, 150, 364, 214)).transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(images[2])
 
-        def essayer(filtre):
-            type_noeud = FiltreGmic(filtre)
-            sortie = Path(temporaire) / filtre["commande"]
+        def lancer(filtre, type_noeud, entree, nom):
+            sortie = Path(temporaire) / nom
             sortie.mkdir()
-            lecture = " ".join([f"input {q(image)}"] * (2 if type_noeud.multi_calques else 1))
+            lecture = " ".join(f"input {q(image)}" for image in entree)
             commande = (f"{lecture} srand 0 {type_noeud.commande(type_noeud.reglages_par_defaut())} "
                         f"output {q(sortie / 'sortie.png')}")
             try:
                 fin = subprocess.run([sys.executable, "-c", _ESSAI, commande],
                                      capture_output=True, text=True, timeout=delai, cwd=sortie)
             except subprocess.TimeoutExpired:
-                return filtre["commande"], f"plus de {delai} s avec les réglages par défaut"
+                return f"plus de {delai} s avec les réglages par défaut", True
             if fin.returncode != 0:
                 derniere = (fin.stderr.strip().splitlines() or ["?"])[-1]
                 derniere = derniere.replace(temporaire, "…").replace(str(Path.home()), "~")[:200]
-                return filtre["commande"], f"échec avec les réglages par défaut : {derniere}"
+                return f"échec avec les réglages par défaut : {derniere}", False
             if not any(sortie.iterdir()):
-                return filtre["commande"], "aucune image produite"
-            return filtre["commande"], None
+                return "aucune image produite", False
+            return None, False
+
+        def essayer(filtre):
+            type_noeud = FiltreGmic(filtre)
+            premier = 2 if type_noeud.multi_calques else 1
+            raison, trop_long = lancer(filtre, type_noeud, images[:1] * premier, filtre["commande"])
+            if raison is None or trop_long:
+                return filtre["commande"], raison, None
+            for n in range(premier + (premier == 1), len(images) + 1):  # il lui faut d'autres images
+                if lancer(filtre, type_noeud, images[:n], f"{filtre['commande']}-{n}") == (None, False):
+                    return filtre["commande"], None, n
+            return filtre["commande"], raison, None
 
         with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
-            for k, (commande, raison) in enumerate(pool.map(essayer, filtres), 1):
+            for k, (commande, raison, n) in enumerate(pool.map(essayer, filtres), 1):
                 if raison:
                     echecs[commande] = raison
+                if n:
+                    plusieurs[commande] = n
                 if k % 50 == 0 or k == len(filtres):
-                    print(f"  {k}/{len(filtres)} filtres essayés, {len(echecs)} échecs")
-    return echecs
+                    print(f"  {k}/{len(filtres)} filtres essayés, {len(echecs)} échecs, "
+                          f"{len(plusieurs)} à plusieurs images")
+    return echecs, plusieurs
 
 
 def version_gmic():
@@ -479,9 +515,12 @@ def generer_catalogue(stdlib=None, tester=True):
             vus.add(filtre["commande"])
             uniques.append(filtre)
     if tester:
-        echecs = tester_filtres(uniques)
+        echecs, plusieurs = tester_filtres(uniques)
         exclus.update(echecs)
         uniques = [f for f in uniques if f["commande"] not in echecs]
+        for filtre in uniques:
+            if filtre["commande"] in plusieurs:
+                filtre["calques_min"] = plusieurs[filtre["commande"]]
     catalogue = {"stdlib_sha256": hashlib.sha256(stdlib.read_bytes()).hexdigest(),
                  "gmic": version_gmic(), "filtres": uniques, "exclus": dict(sorted(exclus.items()))}
     FICHIER_CATALOGUE.write_text(json.dumps(catalogue, ensure_ascii=False, indent=0) + "\n", encoding="utf-8")

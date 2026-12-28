@@ -27,11 +27,22 @@ export async function api(chemin, { methode = "GET", corps, signal } = {}) {
   return donnees;
 }
 
+// Un fichier 3D (STL, OBJ), reconnu à son extension : son type MIME n'est pas fiable
+export const estFichier3d = (fichier) => /\.(stl|obj)$/i.test(fichier?.name || "");
+
+// Envoi d'une image à la bibliothèque (d'un fichier 3D aux objets 3D), avec
+// progression (0 à 1) ; la fiche reçue dit `genre` : "image" ou "objet3d"
+export async function envoyerFichier(fichier, progression = () => {}) {
+  const objet = estFichier3d(fichier);
+  const fiche = await envoyerImage(fichier, progression, objet ? "/api/objets3d" : "/api/bibliotheque");
+  return { ...fiche, genre: objet ? "objet3d" : "image" };
+}
+
 // Envoi d'une image à la bibliothèque, avec progression (0 à 1)
-export function envoyerImage(fichier, progression = () => {}) {
+export function envoyerImage(fichier, progression = () => {}, adresse = "/api/bibliotheque") {
   return new Promise((resoudre, rejeter) => {
     const requete = new XMLHttpRequest();
-    requete.open("POST", "/api/bibliotheque");
+    requete.open("POST", adresse);
     requete.setRequestHeader("X-Atelier", "1");
     requete.setRequestHeader("X-Nom-Fichier", encodeURIComponent(fichier.name));
     requete.upload.onprogress = (e) => { if (e.lengthComputable) progression(e.loaded / e.total); };
@@ -53,3 +64,4 @@ export const urlFichier = (toile, noeud, empreinte, fichier) =>
 export const urlMiniature = (toile, noeud, empreinte, fichier, taille = 400) =>
   `/api/toiles/${toile}/miniatures/${noeud}/${empreinte}/${encodeURIComponent(fichier)}?taille=${taille}`;
 export const urlVignette = (image) => `/api/bibliotheque/${image}/vignette`;
+export const urlApercuObjet = (objet) => `/api/objets3d/${objet}/apercu.svg`;

@@ -867,7 +867,7 @@ function signalerRetirees(retirees) {
 }
 
 function noeudAffichageDepend(cle) {
-  return cle === "image";
+  return cle === "image" || cle === "objet";
 }
 
 export { cleLien };

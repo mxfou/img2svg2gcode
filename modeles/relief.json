@@ -1,0 +1,92 @@
+{
+ "titre": "Relief en traits",
+ "description": "L'image devient un relief (le clair en bosse), dessiné en lignes parallèles posées sur sa surface, comme la pochette « Unknown Pleasures » : la densité et la vue se règlent dans « 3D en traits ».",
+ "noeuds": {
+  "relief": {
+   "type": "relief3d",
+   "position": [
+    260,
+    0
+   ]
+  },
+  "taille": {
+   "type": "taille_dessin",
+   "position": [
+    520,
+    -200
+   ]
+  },
+  "traits": {
+   "type": "traits3d",
+   "position": [
+    520,
+    0
+   ],
+   "reglages": {
+    "style": "tranches",
+    "direction": "x",
+    "tranches": 80,
+    "azimut": 0.0,
+    "elevation": 35.0,
+    "perspective": 20.0,
+    "contours": false
+   },
+   "entrees": {
+    "objet": [
+     {
+      "noeud": "relief",
+      "port": "objet"
+     }
+    ],
+    "taille": [
+     {
+      "noeud": "taille",
+      "port": "taille"
+     }
+    ]
+   }
+  },
+  "gcode": {
+   "type": "gcode",
+   "position": [
+    780,
+    0
+   ],
+   "entrees": {
+    "traces": [
+     {
+      "noeud": "traits",
+      "port": "traces"
+     }
+    ],
+    "taille": [
+     {
+      "noeud": "taille",
+      "port": "taille"
+     }
+    ]
+   }
+  },
+  "rendu": {
+   "type": "rendu",
+   "position": [
+    1040,
+    0
+   ],
+   "entrees": {
+    "gcode": [
+     {
+      "noeud": "gcode",
+      "port": "gcode"
+     }
+    ]
+   }
+  }
+ },
+ "entree": [
+  {
+   "noeud": "relief",
+   "port": "image"
+  }
+ ]
+}

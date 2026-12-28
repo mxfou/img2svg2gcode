@@ -3,10 +3,11 @@
 // d'un modèle.
 
 import { el, notifier, dialogue, pastille } from "./outils.js";
-import { api, envoyerImage, urlVignette } from "./api.js";
+import { api, envoyerFichier, urlVignette, urlApercuObjet } from "./api.js";
 import { tousLesTypes, modeles } from "./catalogue.js";
 
-const ORDRE_CATEGORIES = ["Entrées", "Séparation", "Calques", "Tracé", "Venice", "G'MIC"];
+const ORDRE_CATEGORIES = ["Entrées", "Séparation", "Calques", "Tracé", "3D", "Venice", "G'MIC"];
+const FICHIERS_3D = ".stl,.obj";
 
 const normaliser = (texte) => texte.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 
@@ -101,6 +102,16 @@ const DESSINS = {
     <path d="M1 7a6 6 0 0 1 6-6h82a6 6 0 0 1 6 6v39H1z" fill="#7cc0ea"/><circle cx="70" cy="18" r="9" fill="#f5a623"/>
     <path d="M1 40c14-13 30-17 46-8s32 3 48-6v24H1z" fill="#3f9a5a"/>
     <path d="M1 44c20-6 46-6 94 0v13a6 6 0 0 1-6 6H7a6 6 0 0 1-6-6z" fill="#b5523b"/></svg>`,
+  traits3d: `<svg viewBox="0 0 96 64" aria-hidden="true">
+    <rect class="papier" x="0.5" y="0.5" width="95" height="63" rx="6"/>
+    <g fill="none" stroke="#2a2a2a" stroke-width="1.6" stroke-linejoin="round">
+    <path d="M30 22l18-9 18 9v22l-18 9-18-9z"/><path d="M30 22l18 9 18-9M48 31v22"/></g>
+    <path d="M30 22l18-9 18 9" fill="none" stroke="#9e9e9e" stroke-width="1" stroke-dasharray="2 2" transform="translate(0 22)"/></svg>`,
+  relief: `<svg viewBox="0 0 96 64" aria-hidden="true">
+    <rect class="papier" x="0.5" y="0.5" width="95" height="63" rx="6"/>
+    <g fill="#fff" stroke="#2a2a2a" stroke-width="1.3">
+    <path d="M10 22h24c4 0 6-8 9-8s5 8 9 8h34"/><path d="M10 30h20c5 0 7-12 12-12s7 12 12 12h32"/>
+    <path d="M10 38h18c6 0 8-16 14-16s8 16 14 16h30"/><path d="M10 46h22c4 0 6-9 10-9s6 9 10 9h34"/></g></svg>`,
   perso: `<svg viewBox="0 0 96 64" aria-hidden="true">
     <rect class="papier" x="0.5" y="0.5" width="95" height="63" rx="6"/>
     <g fill="none" stroke="#9a9a94" stroke-width="2"><rect x="8" y="22" width="20" height="18" rx="3"/>
@@ -163,8 +174,8 @@ export function choisirModele({ point = null, types = null } = {}) {
 }
 
 // --- bibliothèque ----------------------------------------------------------------
-export function boutonEnvoi(apresEnvoi, libelle = "Envoyer une image") {
-  const champ = el("input", { type: "file", accept: "image/*", hidden: true });
+export function boutonEnvoi(apresEnvoi, libelle = "Envoyer une image", accept = "image/*") {
+  const champ = el("input", { type: "file", accept, hidden: true });
   const bouton = el("button", { onclick: () => champ.click() }, libelle);
   champ.addEventListener("change", async () => {
     const fichier = champ.files[0];
@@ -177,7 +188,7 @@ export function boutonEnvoi(apresEnvoi, libelle = "Envoyer une image") {
 export async function envoyerEtSignaler(fichier, bouton, apresEnvoi) {
   const libelle = bouton?.textContent;
   try {
-    const fiche = await envoyerImage(fichier, (p) => { if (bouton) bouton.textContent = `envoi… ${Math.round(p * 100)} %`; });
+    const fiche = await envoyerFichier(fichier, (p) => { if (bouton) bouton.textContent = `envoi… ${Math.round(p * 100)} %`; });
     apresEnvoi(fiche);
   } catch (e) {
     notifier(e.message, true);
@@ -197,6 +208,33 @@ export async function grilleBibliotheque({ choisir = null, supprimer = false, sa
     el("figcaption", {}, el("span", { class: "nom" }, fiche.nom || fiche.id),
       el("span", { class: "discret" }, `${fiche.largeur}×${fiche.hauteur}`),
       supprimer ? el("button", { class: "petit danger", onclick: () => supprimer(fiche) }, "Supprimer") : null))));
+}
+
+// Objets 3D : leur aperçu au trait, leur nom, leur nombre de triangles
+export async function grilleObjets3d({ choisir = null, supprimer = false, sauf = new Set(),
+                                      vide = "Aucun objet 3D : envoie un fichier STL ou OBJ." } = {}) {
+  const objets = (await api("/api/objets3d")).objets.filter((f) => !sauf.has(f.id));
+  if (!objets.length) return el("p", { class: "vide" }, vide);
+  return el("div", { class: "grille-images" }, objets.map((fiche) => el("figure", {},
+    el(choisir ? "button" : "div", { class: "vignette-image", onclick: choisir ? () => choisir(fiche) : null,
+                                     title: fiche.nom || fiche.id },
+      el("img", { src: urlApercuObjet(fiche.id), alt: fiche.nom || "", loading: "lazy" })),
+    el("figcaption", {}, el("span", { class: "nom" }, fiche.nom || fiche.id),
+      el("span", { class: "discret" }, `${fiche.triangles.toLocaleString("fr-FR")} triangles`),
+      supprimer ? el("button", { class: "petit danger", onclick: () => supprimer(fiche) }, "Supprimer") : null))));
+}
+
+export function choisirObjet3d() {
+  const contenu = el("div", { class: "contenu-bibliotheque" }, el("p", { class: "discret" }, "chargement…"));
+  let fond;
+  const dessiner = async () => {
+    contenu.replaceChildren(await grilleObjets3d({ choisir: (fiche) => fond.fermer(fiche.id) }));
+  };
+  fond = fenetre("bibliotheque", "Choisir un objet 3D",
+    el("div", { class: "barre-fenetre" }, boutonEnvoi((fiche) => fond.fermer(fiche.id), "Envoyer un fichier STL ou OBJ",
+      FICHIERS_3D)), contenu);
+  dessiner().catch((e) => notifier(e.message, true));
+  return ouvrir(fond);
 }
 
 export function choisirImage() {

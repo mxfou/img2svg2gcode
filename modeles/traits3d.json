@@ -1,0 +1,70 @@
+{
+ "titre": "Traits 3D",
+ "description": "L'objet dessiné au trait, ses traits cachés retirés : arêtes vives et contours (tranches, fil de fer ou ombres en hachures dans les réglages), puis le G-code. La vue se règle dans « Orienter… ».",
+ "noeuds": {
+  "taille": {
+   "type": "taille_dessin",
+   "position": [
+    260,
+    -200
+   ]
+  },
+  "traits": {
+   "type": "traits3d",
+   "position": [
+    260,
+    0
+   ],
+   "entrees": {
+    "taille": [
+     {
+      "noeud": "taille",
+      "port": "taille"
+     }
+    ]
+   }
+  },
+  "gcode": {
+   "type": "gcode",
+   "position": [
+    520,
+    0
+   ],
+   "entrees": {
+    "traces": [
+     {
+      "noeud": "traits",
+      "port": "traces"
+     }
+    ],
+    "taille": [
+     {
+      "noeud": "taille",
+      "port": "taille"
+     }
+    ]
+   }
+  },
+  "rendu": {
+   "type": "rendu",
+   "position": [
+    780,
+    0
+   ],
+   "entrees": {
+    "gcode": [
+     {
+      "noeud": "gcode",
+      "port": "gcode"
+     }
+    ]
+   }
+  }
+ },
+ "entree": [
+  {
+   "noeud": "traits",
+   "port": "objet"
+  }
+ ]
+}

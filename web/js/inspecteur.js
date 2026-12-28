@@ -3,10 +3,10 @@
 // la toile elle-même (nom, calcul, journal, anciens résultats).
 
 import { el, pastille, texteTaille, notifier } from "./outils.js";
-import { api, urlFichier, urlMiniature, urlVignette } from "./api.js";
+import { api, urlFichier, urlMiniature, urlVignette, urlApercuObjet } from "./api.js";
 import { typeNoeud, valeurReglage, libelleTypeDonnees, sortiesDuNoeud } from "./catalogue.js";
 import { controleReglage } from "./formulaires.js";
-import { choisirImage, mesPalettes, ouvrirVisionneuse, pastillesStylos, pipette } from "./fenetres.js";
+import { choisirImage, choisirObjet3d, mesPalettes, ouvrirVisionneuse, pastillesStylos, pipette } from "./fenetres.js";
 import { formulaireVenice, dollars, ligneCompteVenice } from "./venice.js";
 import { calquesRecus, ouvrirRetouche, resumeRetouche } from "./retouche.js";
 import { ouvrirColorisation, ouvrirDetourage, resumeMarques, resumeTaches } from "./marques.js";
@@ -131,6 +131,7 @@ function panneauNoeud(ed, id) {
       peinture: PEINTURES[r.type] ? optionsPeinture(ed, id, type, r) : null,
       valeurs: Object.fromEntries(type.reglages.map((x) => [x.cle, valeurReglage(noeud, x)])),
       choixImage: (valeur, changer) => choixImage(valeur, changer, principal),
+      choixObjet: (valeur, changer) => choixObjet(valeur, changer, principal),
       reinitialiser: () => { ed.changerReglage(id, r.cle, r.defaut); ed.selectionChangee(); },
     })));
   return el("div", { class: "panneau" }, poignee(ed),
@@ -247,6 +248,18 @@ function choixImage(valeur, changer, fixe = false) {
   return conteneur;
 }
 
+function choixObjet(valeur, changer, fixe = false) {
+  const conteneur = el("div", { class: "choix-image" });
+  const dessiner = (ident) => conteneur.replaceChildren(
+    ident ? el("img", { src: urlApercuObjet(ident), alt: "objet 3D choisi" }) : el("span", { class: "discret" }, "aucun objet 3D"),
+    fixe ? null : el("button", { onclick: async () => {
+      const choisi = await choisirObjet3d();
+      if (choisi) { changer(choisi); dessiner(choisi); }
+    } }, ident ? "Changer d'objet 3D…" : "Choisir un objet 3D…"));
+  dessiner(valeur);
+  return conteneur;
+}
+
 function sectionEntrees(ed, id, type) {
   const noeud = ed.toile.noeuds[id];
   const deplacer = (port, i, sens) => ed.modifier((t) => {
@@ -318,6 +331,12 @@ export function resultatsNoeud(ed, id) {
     section.append(el("h4", {}, `${sortie.libelle} `, el("span", { class: "discret" }, `(${calques.length})`)));
     if (sortie.type === "taille") {
       section.append(el("p", {}, texteTaille(calques[0]?.meta)));
+      continue;
+    }
+    if (sortie.type === "objet3d") {
+      const meta = calques[0]?.meta;
+      section.append(el("p", {}, meta ? `${meta.triangles.toLocaleString("fr-FR")} triangles, `
+        + `${meta.sommets.toLocaleString("fr-FR")} sommets` : "—"));
       continue;
     }
     if (sortie.type === "palette") {

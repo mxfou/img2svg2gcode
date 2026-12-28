@@ -11,7 +11,7 @@
 
 import { el, elSvg, pastille, texteTaille } from "./outils.js";
 import { typeNoeud, sortiesDuNoeud } from "./catalogue.js";
-import { urlFichier, urlMiniature, urlVignette } from "./api.js";
+import { urlFichier, urlMiniature, urlVignette, urlApercuObjet } from "./api.js";
 
 const ZOOM_MIN = 0.12;
 const ZOOM_MAX = 2.5;
@@ -228,17 +228,21 @@ export class Plan {
     let source = null;
     let legende = "";
     if (noeud.type === "image" && noeud.reglages?.image) source = urlVignette(noeud.reglages.image);
+    if (noeud.type === "objet3d" && noeud.reglages?.objet) source = urlApercuObjet(noeud.reglages.objet);
     const resultat = this.etats[id]?.resultat;
     if (resultat) {
       const premiere = resultat.sorties?.[type.sorties[0]?.nom] || [];
       if (type.sorties[0]?.type === "taille") legende = texteTaille(premiere[0]?.meta);
+      else if (type.sorties[0]?.type === "objet3d" && premiere[0]?.meta?.triangles) {
+        legende = `${premiere[0].meta.triangles.toLocaleString("fr-FR")} triangles`;
+      }
       else if (premiere.length > 1 || type.sorties[0]?.type === "gcode") {
         legende = type.sorties[0].type === "gcode" ? `${premiere.length} G-code` : `${premiere.length} calques`;
       }
       // première sortie qui se montre en image (le G-code se montre par son tracé)
       for (const sortie of source ? [] : type.sorties) {
         const calques = resultat.sorties?.[sortie.nom] || [];
-        if (!calques.length || ["gcode", "taille", "palette"].includes(sortie.type)) continue;
+        if (!calques.length || ["gcode", "taille", "palette", "objet3d"].includes(sortie.type)) continue;
         source = sortie.type === "traces" || sortie.type === "dessin"
           ? urlFichier(this.toileId, id, resultat.empreinte, calques[0].fichier)
           : urlMiniature(this.toileId, id, resultat.empreinte, calques[0].fichier, 240);

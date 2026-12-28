@@ -401,6 +401,9 @@ export function controleReglage(r, valeur, changer, options = {}) {
     case "image":
       controle = options.choixImage(valeur, changer);
       break;
+    case "objet3d":
+      controle = options.choixObjet(valeur, changer);
+      break;
     case "rangs":
       controle = champRangs(valeur, changer, options.calquesEntree);
       break;
@@ -436,7 +439,7 @@ export function controleReglage(r, valeur, changer, options = {}) {
   const modifie = JSON.stringify(valeur) !== JSON.stringify(r.defaut);
   return el("div", { class: `reglage${modifie ? " modifie" : ""}` },
     el("label", {}, r.libelle,
-      modifie && r.type !== "image" && options.reinitialiser
+      modifie && r.type !== "image" && r.type !== "objet3d" && options.reinitialiser
         ? el("button", { class: "lien-discret", title: PEINTS[r.type] ? `retirer toutes les ${PEINTS[r.type]}`
                                                                        : `valeur par défaut : ${JSON.stringify(r.defaut)}`,
                          onclick: options.reinitialiser }, "↺") : null),

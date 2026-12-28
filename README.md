@@ -1,13 +1,13 @@
 # img2svg2gcode
 
-Une **toile à nœuds**, dans le navigateur, qui transforme des images en **G-code** pour un traceur à stylos (plotter, AxiDraw, petite CNC…). On y compose librement des filtres G'MIC, la vectorisation, le G-code et des outils d'image Venice, reliés par des flèches, comme sur un tableau Excalidraw.
+Une **toile à nœuds**, dans le navigateur, qui transforme des images et des **objets 3D** (STL, OBJ) en **G-code** pour un traceur à stylos (plotter, AxiDraw, petite CNC…). On y compose librement des filtres G'MIC, la vectorisation, le G-code et des outils d'image Venice, reliés par des flèches, comme sur un tableau Excalidraw.
 
 Chaque image a **sa toile** : elle s'ouvre avec la seule image, et l'on y ajoute des **branches**, chacune tirée d'un modèle. Deux modèles reprennent les pipelines d'origine :
 
 - **CMJN** : une gravure tramée en quatre encres (cyan, magenta, jaune, noir) ;
 - **Couleurs** : des aplats d'une **palette de stylos**, trouvée automatiquement ou imposée.
 
-Les siens se définissent en sélectionnant des nœuds.
+Deux autres dessinent en 3D, au trait : **Traits 3D** (un fichier STL ou OBJ, qui a sa toile lui aussi) et **Relief en traits** (le relief d'une image, en lignes parallèles). Les siens se définissent en sélectionnant des nœuds.
 
 ---
 
@@ -32,6 +32,7 @@ Une image transparente (un détourage de Venice…) arrive dans les nœuds de ca
 | Catégorie | Nœuds |
 |---|---|
 | Entrées | **Image** : une image de la bibliothèque, redressée (EXIF), posée sur du blanc si elle est transparente, réduite si elle est grande |
+| 3D | **Objet 3D** (un fichier STL ou OBJ ; voir plus bas), **Relief 3D** (une image en relief, la hauteur selon la luminosité), **3D en traits** (arêtes vives et contours, tranches à densité réglable, fil de fer, ombres en hachures ; traits cachés retirés et donnés à part ; fenêtre « Orienter… ») |
 | Séparation | **Séparation CMJN** (+ normalisation locale), **Niveaux** (découpage par intensité), **Déformation et tramage**, **Séparation en couleurs** (palette k-means ou imposée), **Palette** (des couleurs nommées par leur stylo, à la main ou tirées d'une image ; voir plus haut), **Normalisation par couleur**, **Colorisation par taches** (un dessin au trait colorié à partir de quelques taches, une zone par couleur ; voir plus haut) |
 | Calques | **Choisir des calques**, **Fusionner des calques** (regrouper des couleurs en moins de stylos), **Agrandir (sans IA)** (bords lisses, gratuit), **Recaler sur une image** (même scène, autre cadrage : échelle et décalage trouvés par les bords, recadrée au cadre de la référence), **Arrière-plan d'un détourage** (l'original sans le sujet détouré par Venice, blanc à sa place, et le masque du sujet), **Seuil** (noir et blanc pur, avant la vectorisation d'un dessin au trait), **Retouche à la main** (une gomme passée dans une fenêtre, à la souris ou au doigt : ce qui est effacé devient du papier ; voir plus haut), **Détourage par marques** (le sujet détouré à partir de quelques traits « garder » et « enlever », gratuit ; voir plus haut) |
 | Tracé | **Vectorisation** (AutoTrace, lignes médianes : précision, lissage, angles, lignes droites), **Contours** (Potrace, bord des zones noires), **Remplissage** (lignes, hachures, courbes de niveau ou lignes de pente dans les zones, selon la luminosité), **Taille du dessin** (une taille pour le G-code et le Remplissage), **G-code** (taille du dessin, nettoyage, parcours optimisé, place sur la feuille : G-code « prêt » pour le traceur), **Rendu du G-code** (aperçu de chaque encre et superposition ; couleur et largeur du trait réglables pour chaque G-code reçu ; dessin SVG en mm, un calque par G-code) |
@@ -42,7 +43,7 @@ Une image transparente (un détourage de Venice…) arrive dans les nœuds de ca
 
 L'accueil montre les images qui ont une toile (la vignette est toujours l'image de départ), puis, repliées, les autres images de la bibliothèque. Envoyer une image, ou en toucher une, ouvre sa toile : au départ son seul nœud **Image**, qu'on ne peut ni supprimer ni changer d'image ; le nom de la toile est celui de l'image (renommer l'une renomme l'autre). Une image déjà dans la bibliothèque n'y est pas ajoutée une seconde fois : on retrouve sa toile. Supprimer une image supprime sa toile et ses résultats.
 
-**＋ Branche** ajoute les nœuds d'un modèle, branchés sur le nœud sélectionné (par exemple une vectorisation, pour essayer un autre G-code), sinon sur l'image. La branche arrive sous les précédentes, dans un **cadre** à son nom (« CMJN », « CMJN 2 »…) : déplacer le cadre déplace la branche, et son titre entre dans le nom des fichiers G-code.
+**＋ Branche** ajoute les nœuds d'un modèle, branchés sur le nœud sélectionné (par exemple une vectorisation, pour essayer un autre G-code), sinon sur le nœud de départ ; seuls les modèles qui reçoivent ce qu'il produit sont proposés. La branche arrive sous les précédentes, dans un **cadre** à son nom (« CMJN », « CMJN 2 »…) : déplacer le cadre déplace la branche, et son titre entre dans le nom des fichiers G-code.
 
 ### Les modèles
 
@@ -120,6 +121,17 @@ vitesse = 2            # les nœuds vont d'abord aux machines rapides
 
 Les réglages, les entrées (et leur ordre) et les résultats du nœud sélectionné s'affichent dans un panneau à droite, ou en bas sur téléphone. La toile s'enregistre d'elle-même ; si un autre appareil l'a modifiée entre-temps, la page propose de recharger la toile ou de la remplacer par sa version.
 
+### Objets 3D en traits
+
+Un fichier **STL** (binaire ou ASCII) ou **OBJ** se dépose sur l'accueil comme une image (64 Mo et 2 millions de triangles au plus) : il rejoint les **objets 3D**, communs à toutes les toiles, et sa **toile** s'ouvre, partie de son nœud **Objet 3D** (protégé comme le nœud Image ; renommer la toile renomme l'objet). Ses sommets sont soudés, et l'axe choisi monte (Z pour la CAO et les STL, souvent Y pour les OBJ). **Relief 3D** fait d'une image une grille de points dont la hauteur suit la luminosité. Les deux s'enchaînent sur **3D en traits**, qui écrit de vrais segments (pas une image à revectoriser) :
+
+- **vue** : tourner, incliner, pencher, perspective (angle de champ ; 0 : vue parallèle, comme un dessin technique) ; le cadrage est automatique. La fenêtre **« Orienter… »** montre le fil de fer de l'objet, qu'on tourne au doigt ou à la souris (deux doigts : pencher, zoomer ; vues toutes faites : face, côté, dessus, trois quarts) ; « Appliquer » écrit la vue dans les réglages (Ctrl+Z la remet) ;
+- **traits** : arêtes vives (angle minimal réglable) et contours, comme un dessin technique ; **tranches** parallèles posées sur la surface, à **densité réglable** (lignes, colonnes, grille, ou courbes de niveau ; sur un relief, l'effet « Unknown Pleasures ») ; fil de fer (toutes les arêtes) ; ou contour seul ;
+- **ombres en hachures** : selon une lumière réglable, chaque palier plus sombre ajoute des hachures croisées ; sur le même stylo que les traits, ou sur un stylo à part ;
+- **traits cachés** retirés, et donnés sur la sortie *traits cachés* (pour un autre stylo, plus clair, ou rien).
+
+Les traits cachés se calculent avec un tampon de profondeur exact (en numpy : l'`object3d` de G'MIC, essayé d'abord, met devant à tort de grands triangles en lame, fréquents dans les fichiers de CAO), puis chaque trait est lu tous les 0,5 px. Les segments bout à bout sont réunis en polylignes, écrites en morceaux d'au moins 1,05 mm : branchée sur l'entrée *taille*, la **Taille du dessin** du G-code donne les millimètres (sans elle, 200 mm de large sont supposés), et le nettoyage du G-code ne perd rien. Sur le Raspberry Pi, une pièce de CAO de 600 triangles se dessine en une demi-seconde, un STL de 220 000 triangles (11 Mo) en 6 s, lecture comprise ; un dessin de plus de 400 000 segments est refusé (moins de tranches, ou un autre style).
+
 ### La bibliothèque d'images
 
 Toutes les toiles partagent une bibliothèque : on y envoie des images (glisser-déposer ou sélection), et les images produites par Venice y entrent d'elles-mêmes. Une image qui sert dans une autre toile (référence d'un nœud Venice, par exemple) ne peut pas être supprimée.
@@ -179,7 +191,7 @@ uv run web.py --hote "$(tailscale ip -4)"           # ouverte au tailnet
 uv run web.py --port 8766 --donnees /tmp/essai      # autre port, autres données
 ```
 
-Les **données** (toiles, bibliothèque, modèles enregistrés, relevé des dépenses Venice) sont rangées dans `~/.local/share/img2svg2gcode`, hors du dépôt : un `git clean` ne peut pas effacer des images payées. `--donnees` ou `IMG2SVG2GCODE_DONNEES` en choisissent un autre.
+Les **données** (toiles, bibliothèque, objets 3D, modèles et palettes enregistrés, relevé des dépenses Venice) sont rangées dans `~/.local/share/img2svg2gcode`, hors du dépôt : un `git clean` ne peut pas effacer des images payées. `--donnees` ou `IMG2SVG2GCODE_DONNEES` en choisissent un autre.
 
 Après une mise à jour du serveur, une page restée ouverte le détecte et se recharge d'elle-même.
 
@@ -275,10 +287,10 @@ Le module gmic-py officiel est compilé sans OpenMP : chaque filtre n'y utilise 
 ├── web.py              ← serveur : API, files d'attente des calculs, sécurité
 ├── web/                ← page : toile, panneaux, bibliothèque (JavaScript sans dépendance ni compilation)
 ├── cli.py              ← ligne de commande
-├── moteur/             ← toiles, empreintes, exécution, résultats, bibliothèque, conversion
-│   ├── noeuds/         ← types de nœuds (sources, séparations, calques, tracé, G'MIC, Venice)
+├── moteur/             ← toiles, empreintes, exécution, résultats, bibliothèque, objets 3D (maillages), conversion
+│   ├── noeuds/         ← types de nœuds (sources, séparations, calques, tracé, 3D, G'MIC, Venice)
 │   └── venice/         ← client Venice, catalogue des modèles, garde-fous de dépense
-├── modeles/            ← modèles de branche (CMJN, couleurs)
+├── modeles/            ← modèles de branche (CMJN, couleurs, traits 3D, relief)
 ├── img_process.py      ← algorithmes : séparations, G'MIC, AutoTrace, G-code, rendu
 └── tests/              ← tests pytest
 ```

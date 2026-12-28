@@ -283,16 +283,17 @@ function champStyles(valeur, changer, calques, largeurDefaut) {
     calques ? null : el("small", { class: "discret" }, "Calcule les nœuds d'avant pour régler chaque G-code."));
 }
 
-// Retouche à la main : le résumé des retouches et la fenêtre où les peindre
-// (options.retouche, préparé par l'inspecteur)
-function champRetouche(retouche) {
-  if (!retouche) return el("span", { class: "discret" }, "retouches");
-  return el("div", { class: "champ-retouche" },
-    el("span", {}, retouche.resume),
-    retouche.message ? el("small", { class: "discret" }, retouche.message) : null,
+// Retouche, marques du détourage, taches de la colorisation : leur résumé et
+// la fenêtre où les peindre (options.peinture, préparé par l'inspecteur)
+const PEINTS = { retouche: "retouches", marques: "marques", taches: "taches" };
+function champPeinture(peinture, type) {
+  if (!peinture) return el("span", { class: "discret" }, PEINTS[type]);
+  return el("div", { class: "champ-peinture" },
+    el("span", {}, peinture.resume),
+    peinture.message ? el("small", { class: "discret" }, peinture.message) : null,
     el("div", { class: "actions" },
-      el("button", { disabled: !retouche.pret, onclick: retouche.ouvrir }, "✏️ Retoucher…"),
-      retouche.calculer ? el("button", { onclick: retouche.calculer }, "▶ Calculer les nœuds d'avant") : null));
+      el("button", { disabled: !peinture.pret, onclick: peinture.ouvrir }, peinture.bouton),
+      peinture.calculer ? el("button", { onclick: peinture.calculer }, "▶ Calculer les nœuds d'avant") : null));
 }
 
 export function controleReglage(r, valeur, changer, options = {}) {
@@ -342,7 +343,9 @@ export function controleReglage(r, valeur, changer, options = {}) {
       controle = champGroupes(valeur, changer, options.calquesEntree);
       break;
     case "retouche":
-      controle = champRetouche(options.retouche);
+    case "marques":
+    case "taches":
+      controle = champPeinture(options.peinture, r.type);
       break;
     case "consigne": {
       controle = el("textarea", { rows: 4, maxlength: 4000, spellcheck: "true" });
@@ -366,8 +369,8 @@ export function controleReglage(r, valeur, changer, options = {}) {
   return el("div", { class: `reglage${modifie ? " modifie" : ""}` },
     el("label", {}, r.libelle,
       modifie && r.type !== "image" && options.reinitialiser
-        ? el("button", { class: "lien-discret", title: r.type === "retouche" ? "retirer toutes les retouches"
-                                                                              : `valeur par défaut : ${JSON.stringify(r.defaut)}`,
+        ? el("button", { class: "lien-discret", title: PEINTS[r.type] ? `retirer toutes les ${PEINTS[r.type]}`
+                                                                       : `valeur par défaut : ${JSON.stringify(r.defaut)}`,
                          onclick: options.reinitialiser }, "↺") : null),
     r.aide ? el("small", { class: "discret" }, r.aide) : null,
     controle);

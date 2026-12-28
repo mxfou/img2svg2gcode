@@ -10,6 +10,7 @@ import { choisirImage, choisirObjet3d, mesPalettes, ouvrirVisionneuse, pastilles
 import { formulaireVenice, dollars, ligneCompteVenice } from "./venice.js";
 import { calquesRecus, ouvrirRetouche, resumeRetouche } from "./retouche.js";
 import { ouvrirColorisation, ouvrirDetourage, resumeMarques, resumeTaches } from "./marques.js";
+import { apercuRecu, ouvrirOrienter } from "./orienter.js";
 
 const LIBELLES_ETAT = { a_jour: "à jour", perime: "périmé", jamais: "jamais calculé", incomplet: "incomplet" };
 const COULEURS_NOTES = ["#fff3b0", "#ffd6e0", "#cfe8ff", "#d4f5d0", "#e9e4dc"];
@@ -154,7 +155,8 @@ function panneauNoeud(ed, id) {
       el("p", {}, type.description)) : null,
     el("label", { class: "reglage" }, "titre affiché", titre),
     type.payant ? formulaireVenice(ed, id, type)
-      : reglages.length ? el("section", { class: "section reglages" }, el("h3", {}, "Réglages"), reglages) : null,
+      : reglages.length ? el("section", { class: "section reglages" }, el("h3", {}, "Réglages"),
+        noeud.type === "traits3d" ? blocOrienter(ed, id) : null, reglages) : null,
     type.entrees.length ? sectionEntrees(ed, id, type) : null,
     resultatsNoeud(ed, id));
 }
@@ -246,6 +248,18 @@ function choixImage(valeur, changer, fixe = false) {
     } }, ident ? "Changer d'image…" : "Choisir une image…"));
   dessiner(valeur);
   return conteneur;
+}
+
+// Nœud 3D en traits : la fenêtre « Orienter… », une fois l'objet reçu calculé
+function blocOrienter(ed, id) {
+  const recu = apercuRecu(ed, id);
+  return el("div", { class: "champ-peinture" },
+    el("span", {}, "Vue : tourne l'objet au doigt ou à la souris."),
+    recu.url ? (recu.perime ? el("small", { class: "discret" }, "L'objet a changé : la fenêtre montrera l'ancien.") : null)
+      : el("small", { class: "discret" }, recu.message),
+    el("div", { class: "actions" },
+      el("button", { disabled: !recu.url, onclick: () => ouvrirOrienter(ed, id) }, "🧭 Orienter…"),
+      recu.manquant ? el("button", { onclick: () => ed.executer(recu.manquant) }, "▶ Calculer les nœuds d'avant") : null));
 }
 
 function choixObjet(valeur, changer, fixe = false) {

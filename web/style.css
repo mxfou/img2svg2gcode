@@ -537,3 +537,16 @@ input[type="color"] { width: 2.4rem; height: 2rem; padding: 0.1rem; border-radiu
   .peinture-groupe input[type="range"] { width: 6rem; }
   .peinture-pied { padding: 0.4rem 0.5rem; font-size: 0.85rem; }
 }
+
+/* fenêtre « Orienter… » (3D en traits) */
+.fenetre.orienter { width: min(96vw, 900px); }
+.fenetre.orienter > *:not(.fenetre-entete):not(canvas) { margin-left: 1rem; margin-right: 1rem; }
+.orienter-canevas { display: block; width: 100%; height: min(62vh, 560px); touch-action: none; cursor: grab;
+  background: #fff; color: #222; border-top: 1px solid var(--bordure); border-bottom: 1px solid var(--bordure); }
+.orienter-canevas:active { cursor: grabbing; }
+.orienter-barre, .orienter-pied { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center;
+  justify-content: space-between; margin-top: 0.6rem; }
+.orienter-pied { margin-bottom: 1rem; }
+.orienter-champ { display: flex; align-items: center; gap: 0.5rem; }
+.orienter-aide { margin-top: 0.5rem; }
+

@@ -235,19 +235,34 @@ def projeter(points, rotation, champ):
     return np.column_stack([vus[:, 0], -vus[:, 2], -vus[:, 1]])
 
 
-def cadrer(projetes, largeur, marge=0.02):
-    """Projetés mis en pixels : la boîte des points tient dans `largeur` px
-    (et la hauteur qui va avec), à `marge` près. Retourne (points, hauteur,
-    pixels par unité)."""
+def cadrage(projetes, largeur, marge=0.02):
+    """Cadrage des projetés : la boîte des points tient dans `largeur` px (et
+    la hauteur qui va avec), à `marge` près. Retourne (echelle, decalage x,
+    decalage y, hauteur) : pixel = projeté × echelle + decalage."""
     bas, haut = projetes[:, :2].min(0), projetes[:, :2].max(0)
     etendue = float(max(haut - bas)) or 1.0
-    echelle = largeur * (1 - 2 * marge) / etendue
+    utile = largeur * (1 - 2 * marge)
+    echelle = utile / etendue
     bord = largeur * marge
-    pixels = projetes.copy()
-    pixels[:, 0] = (projetes[:, 0] - bas[0]) * echelle + bord + (largeur * (1 - 2 * marge) - (haut[0] - bas[0]) * echelle) / 2
-    pixels[:, 1] = (projetes[:, 1] - bas[1]) * echelle + bord
+    dx = bord + (utile - (haut[0] - bas[0]) * echelle) / 2 - bas[0] * echelle
+    dy = bord - bas[1] * echelle
     hauteur = max(1, int(math.ceil((haut[1] - bas[1]) * echelle + 2 * bord)))
-    return pixels, hauteur, echelle
+    return echelle, dx, dy, hauteur
+
+
+def en_pixels(projetes, cadre):
+    """Projetés (x, y, proche) mis en pixels selon `cadre` (voir `cadrage`)."""
+    echelle, dx, dy, _ = cadre
+    pixels = np.array(projetes, dtype=np.float64, copy=True)
+    pixels[:, 0] = projetes[:, 0] * echelle + dx
+    pixels[:, 1] = projetes[:, 1] * echelle + dy
+    return pixels
+
+
+def cadrer(projetes, largeur, marge=0.02):
+    """Projetés mis en pixels (voir `cadrage`) : (points, hauteur, pixels par unité)."""
+    cadre = cadrage(projetes, largeur, marge)
+    return en_pixels(projetes, cadre), cadre[3], cadre[0]
 
 
 def silhouettes(pixels, table):

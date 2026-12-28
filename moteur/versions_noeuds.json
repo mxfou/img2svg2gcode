@@ -75,6 +75,10 @@
   "version": 1,
   "code": "01b1cf8a28423482"
  },
+ "relief3d": {
+  "version": 1,
+  "code": "4bbb8ca38ac00d78"
+ },
  "remplissage": {
   "version": 1,
   "code": "d90c2f8eb56be157"
@@ -98,6 +102,10 @@
  "taille_dessin": {
   "version": 1,
   "code": "759db9780396a9ee"
+ },
+ "traits3d": {
+  "version": 1,
+  "code": "cf791a9c7e6fde9b"
  },
  "venice_agrandir": {
   "version": 1,

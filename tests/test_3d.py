@@ -250,3 +250,203 @@ def test_la_fusion_ignore_les_toiles_d_objets(donnees):
     ident = donnees.toile_de_l_objet(fiche["id"])
     groupes, sans_image = fusion.regrouper(donnees)
     assert ident not in sans_image and not groupes
+
+
+# --- 3D en traits -------------------------------------------------------------------
+from moteur.noeuds import traits3d  # noqa: E402
+
+
+def sphere(n=48, rayon=1.0, centre=(0, 0, 0)):
+    """Sphère en latitudes et longitudes (n × 2n quadrilatères)."""
+    theta, phi = np.meshgrid(np.linspace(0, np.pi, n + 1), np.linspace(0, 2 * np.pi, 2 * n + 1), indexing="ij")
+    points = np.stack([np.sin(theta) * np.cos(phi), np.sin(theta) * np.sin(phi), np.cos(theta)], -1).reshape(-1, 3)
+    i = (np.arange(n)[:, None] * (2 * n + 1) + np.arange(2 * n)[None, :]).ravel()
+    triangles = np.concatenate([np.column_stack([i, i + 2 * n + 1, i + 1]), np.column_stack([i + 1, i + 2 * n + 1, i + 2 * n + 2])])
+    return maillage.souder(points * rayon + np.array(centre), triangles)
+
+
+def vue(sommets, triangles, azimut=35, elevation=30, champ=0, largeur=1000):
+    points = maillage.normaliser(sommets)
+    projetes = maillage.projeter(points, maillage.camera(azimut, elevation), champ)
+    cadre = maillage.cadrage(projetes, largeur)
+    pixels = maillage.en_pixels(projetes, cadre)
+    plan = traits3d.plans(pixels, triangles)
+    return points, pixels, cadre[3], plan
+
+
+def longueur(parties):
+    return float(np.hypot(parties[:, 2] - parties[:, 0], parties[:, 3] - parties[:, 1]).sum())
+
+
+def test_tampon_de_profondeur_exact():
+    rng = np.random.default_rng(1)
+    pixels = np.column_stack([rng.uniform(-5, 70, 60), rng.uniform(-5, 50, 60), rng.uniform(-1, 1, 60)])
+    triangles = rng.integers(0, 60, (40, 3))
+    triangles = triangles[(triangles[:, 0] != triangles[:, 1]) & (triangles[:, 1] != triangles[:, 2]) & (triangles[:, 0] != triangles[:, 2])]
+    plan = traits3d.plans(pixels, triangles)
+    tampon = traits3d.tampon_profondeur(pixels, triangles, 64, 48, plan, morceau=200)  # petits paquets
+    # vérité : pour chaque pixel, le plus proche des triangles qui contiennent son centre
+    yy, xx = np.mgrid[:48, :64].astype(float)
+    meilleur = np.full((48, 64), -np.inf)
+    for (a, b, c), pa, pb, pc in zip(triangles, *plan[:3]):
+        A, B, C = pixels[a], pixels[b], pixels[c]
+        s = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0])
+        if abs(s) < 1e-12:
+            continue
+        l0 = ((B[0] - xx) * (C[1] - yy) - (B[1] - yy) * (C[0] - xx)) / s
+        l1 = ((C[0] - xx) * (A[1] - yy) - (C[1] - yy) * (A[0] - xx)) / s
+        dedans = (l0 >= -1e-9) & (l1 >= -1e-9) & (1 - l0 - l1 >= -1e-9)
+        meilleur = np.where(dedans, np.maximum(meilleur, pa * xx + pb * yy + pc), meilleur)
+    t = np.maximum(tampon, 0)
+    vu = np.where(tampon >= 0, plan[0][t] * xx + plan[1][t] * yy + plan[2][t], -np.inf)
+    assert np.allclose(vu, meilleur) and (tampon >= 0).sum() > 500
+
+
+@pytest.mark.parametrize("champ", [0, 40])
+def test_aretes_cachees_du_cube(champ):
+    points, pixels, hauteur, plan = vue(SOMMETS, TRIANGLES, champ=champ)
+    table = maillage.aretes(TRIANGLES)
+    vives = maillage.aretes_vives(points, TRIANGLES, 30, table)
+    paires = table["sommets"][vives]
+    tampon = traits3d.tampon_profondeur(pixels, TRIANGLES, 1000, hauteur, plan)
+    vus, caches = traits3d.decouper(pixels[paires[:, 0]], pixels[paires[:, 1]], table["faces"][vives],
+                                    traits3d.visibilite(tampon, plan))
+    # les 3 arêtes qui partent du sommet le plus loin sont cachées
+    loin = int(np.argmin(pixels[:, 2]))
+    cachees = (paires == loin).any(1)
+    attendu = lambda masque: longueur(np.column_stack([pixels[paires[masque, 0], :2], pixels[paires[masque, 1], :2]]))
+    assert longueur(vus) == pytest.approx(attendu(~cachees), rel=0.02)
+    assert longueur(caches) == pytest.approx(attendu(cachees), rel=0.02)
+
+
+def test_un_cube_devant_un_autre():
+    deuxieme = SOMMETS + np.array([4.0, 25.0, 0.0])  # derrière le premier, un peu à droite
+    sommets = np.concatenate([SOMMETS, deuxieme])
+    triangles = np.concatenate([TRIANGLES, TRIANGLES + 8])
+    points, pixels, hauteur, plan = vue(sommets, triangles, azimut=0, elevation=10)
+    tampon = traits3d.tampon_profondeur(pixels, triangles, 1000, hauteur, plan)
+    assert set(np.unique(tampon[tampon >= 0]) // 12) == {0, 1}  # on voit un peu du second
+    table = maillage.aretes(triangles)
+    du_second = (table["sommets"] >= 8).all(1)
+    paires = table["sommets"][du_second]
+    vus, caches = traits3d.decouper(pixels[paires[:, 0]], pixels[paires[:, 1]], table["faces"][du_second],
+                                    traits3d.visibilite(tampon, plan))
+    assert longueur(caches) > 0.3 * (longueur(vus) + longueur(caches))  # le premier en cache une bonne part
+
+
+def test_contour_d_une_sphere():
+    sommets, triangles = sphere()
+    points, pixels, hauteur, plan = vue(sommets, triangles)
+    table = maillage.aretes(triangles)
+    contour = maillage.silhouettes(pixels, table)
+    paires = table["sommets"][contour]
+    tampon = traits3d.tampon_profondeur(pixels, triangles, 1000, hauteur, plan)
+    vus, _ = traits3d.decouper(pixels[paires[:, 0]], pixels[paires[:, 1]], table["faces"][contour],
+                               traits3d.visibilite(tampon, plan))
+    centre = np.array([500, hauteur / 2])
+    rayons = np.hypot(*(vus[:, :2] - centre).T)
+    assert rayons.std() / rayons.mean() < 0.02 and longueur(vus) == pytest.approx(2 * np.pi * rayons.mean(), rel=0.05)
+
+
+def test_tranches_et_polylignes():
+    points = maillage.normaliser(SOMMETS)
+    segments, faces = traits3d.tranches(points, TRIANGLES, 1, 5)
+    assert segments.shape == (40, 2, 3) and len(faces) == 40  # 5 plans × 4 faces × 2 triangles
+    niveaux = np.unique(np.round(segments[:, :, 1], 9))
+    for niveau in niveaux:  # chaque plan : un carré fermé (bouts communs identiques)
+        dans = np.isclose(segments[:, 0, 1], niveau)
+        polylignes = traits3d.enchainer(segments[dans][:, :, [0, 2]].reshape(-1, 4))
+        assert len(polylignes) == 1 and len(polylignes[0]) == 9 and np.allclose(polylignes[0][0], polylignes[0][-1])
+    assert len(niveaux) == 5 and np.allclose(np.diff(niveaux), niveaux[1] - niveaux[0])
+
+
+def test_relief_vu_de_dessus_sans_rien_de_cache():
+    y, x = np.mgrid[:40, :60]
+    hauteurs = np.exp(-(((x - 30) / 12) ** 2 + ((y - 20) / 9) ** 2))
+    from moteur.noeuds.trois_d import grille_relief
+    sommets, triangles = grille_relief(hauteurs, 0.2)
+    assert len(sommets) == 2400 and len(triangles) == 2 * 59 * 39
+    points, pixels, hauteur, plan = vue(sommets, triangles, azimut=0, elevation=90)
+    segments, faces = traits3d.tranches(points, triangles, 1, 20)
+    bouts = [maillage.en_pixels(maillage.projeter(segments[:, k], maillage.camera(0, 90), 0),
+                                maillage.cadrage(maillage.projeter(points, maillage.camera(0, 90), 0), 1000))
+             for k in (0, 1)]
+    tampon = traits3d.tampon_profondeur(pixels, triangles, 1000, hauteur, plan)
+    vus, caches = traits3d.decouper(bouts[0], bouts[1], np.column_stack([faces, np.full(len(faces), -1)]),
+                                    traits3d.visibilite(tampon, plan))
+    assert longueur(caches) < 0.002 * longueur(vus)
+
+
+def test_hachures_plus_serrees_dans_l_ombre():
+    sommets, triangles = sphere()
+    points, pixels, hauteur, plan = vue(sommets, triangles, azimut=0, elevation=0)
+    tampon = traits3d.tampon_profondeur(pixels, triangles, 1000, hauteur, plan)
+    tons = traits3d.eclairage(points, triangles, maillage.camera(0, 0), traits3d.direction_lumiere(-90, 0))
+    hachures = traits3d.hachures(tampon, tons, 3, 10.0)  # lumière venue de la gauche
+    milieu = (hachures[:, 0] + hachures[:, 2]) / 2
+    gauche, droite = longueur(hachures[milieu < 500]), longueur(hachures[milieu >= 500])
+    assert droite > 2 * gauche and droite > 0  # la moitié éclairée garde une bande sombre près de l'ombre
+    # l'orientation des faces n'y change rien
+    retournes = traits3d.eclairage(points, triangles[:, ::-1], maillage.camera(0, 0), traits3d.direction_lumiere(-90, 0))
+    assert np.allclose(retournes, tons)
+    # le fond (hors de l'objet) n'est jamais hachuré
+    assert ((hachures[:, [1, 3]] >= 0) & (hachures[:, [1, 3]] <= hauteur)).all()
+
+
+def test_mm_par_pixel_comme_le_g_code(tmp_path):
+    from moteur.noeuds.trace import GCode
+    chemin = tmp_path / "traits.svg"
+    traits3d.ecrire_svg(chemin, 2000, 1500, np.array([[0, 0, 100, 0]], float), [])
+    calque = {"chemin": str(chemin), "meta": {"largeur_source_px": 2000}}
+    for taille in ({"taille_mode": "largeur_mm", "taille_valeur": 300}, {"taille_mode": "hauteur_mm", "taille_valeur": 120},
+                   {"taille_mode": "mm_par_px", "taille_valeur": 0.07}):
+        assert traits3d.mm_par_pixel(taille, 2000, 1500) == pytest.approx(GCode.facteur(taille, calque))
+    assert traits3d.mm_par_pixel(None, 2000, 1500) == pytest.approx(0.1)
+
+
+def _toile_relief(donnees, reglages_traits, avec_taille=True):
+    import io
+    from PIL import Image
+    y, x = np.mgrid[:120, :180]
+    image = (255 * np.exp(-(((x - 90) / 40) ** 2 + ((y - 60) / 30) ** 2))).astype(np.uint8)
+    tampon = io.BytesIO()
+    Image.fromarray(image).save(tampon, "PNG")
+    ident = donnees.toile_de_l_image(donnees.bibliotheque.ajouter(tampon.getvalue(), {"nom": "bosse.png"})["id"])
+    lien = lambda n, p: [{"noeud": n, "port": p}]
+    toile = donnees.lire(ident)
+    toile["noeuds"].update({
+        "relief": {"type": "relief3d", "reglages": {"hauteur": 25, "resolution": 120}, "entrees": {"image": lien("image", "image")}},
+        "taille": {"type": "taille_dessin", "reglages": {"taille_valeur": 150}},
+        "traits": {"type": "traits3d", "reglages": reglages_traits,
+                   "entrees": {"objet": lien("relief", "objet"), **({"taille": lien("taille", "taille")} if avec_taille else {})}},
+        "gcode": {"type": "gcode", "entrees": {"traces": lien("traits", "traces"), "taille": lien("taille", "taille")}}})
+    toile = mt.valider(toile)[0]
+    donnees.enregistrer(ident, toile)
+    execution.executer(toile, donnees.dossier_toile(ident), donnees.env)
+    return execution.etats(toile, donnees.dossier_toile(ident), donnees.env)
+
+
+def test_relief_en_traits_jusqu_au_g_code(donnees):
+    etats = _toile_relief(donnees, {"style": "tranches", "tranches": 40, "elevation": 35, "ombres": True,
+                                    "ombres_stylo": True})
+    traits = etats["traits"]["resultat"]
+    assert {c["nom"]: c["meta"]["encre"]["nom"] for p in traits["sorties"].values() for c in p} == {
+        "traits": "traits", "ombres": "ombres", "caches": "caches"}
+    dessin = traits["infos"]["dessin"]
+    assert dessin["largeur"] == 2000 and dessin["segments"]["traits"] > 1000 and dessin["segments"]["caches"] > 0
+    svg = open(f"{traits['dossier']}/traits.svg", encoding="utf-8").read()
+    assert svg.splitlines()[1] == f'<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="{dessin["hauteur"]}">'
+    # aucun morceau perdu au nettoyage du G-code : la longueur écrite est celle du dessin
+    import svgpathtools
+    chemins, _ = svgpathtools.svg2paths(f"{traits['dossier']}/traits.svg")
+    longueur_svg = sum(segment.length() for chemin in chemins for segment in chemin)
+    gcode = {c["nom"]: c["meta"]["traceur"]["bilan"] for c in etats["gcode"]["resultat"]["sorties"]["gcode"]}
+    assert set(gcode) == {"traits", "ombres"}
+    assert gcode["traits"]["ecrit_mm"] == pytest.approx(longueur_svg * 150 / 2000, rel=0.01)
+    assert not etats["gcode"]["resultat"]["avertissements"]
+
+
+def test_trop_de_segments(donnees, monkeypatch):
+    monkeypatch.setattr(traits3d, "SEGMENTS_MAX", 50)
+    with pytest.raises(ValueError, match="segments à tracer, 50 au plus : moins de tranches, un angle"):
+        _toile_relief(donnees, {"style": "fil"}, avec_taille=False)

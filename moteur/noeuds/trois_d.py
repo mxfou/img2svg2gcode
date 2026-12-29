@@ -195,7 +195,8 @@ class Traits3D(TypeNoeud):
         taille = ctx.entrees.get("taille") or []
         resume = traits3d.dessiner(objets[0]["chemin"], str(ctx.dossier), dict(ctx.reglages),
                                    taille[0]["meta"] if taille else None)
-        meta = {"largeur_source_px": resume["largeur"], "hauteur_source_px": resume["hauteur"]}
+        meta = {"largeur_source_px": resume["largeur"], "hauteur_source_px": resume["hauteur"],
+                "prepare_pour": {"mm_par_unite": resume["mm_par_px"], "morceau_mm": traits3d.LONGUEUR_MORCEAU_MM}}
         encres = {"traits": ("traits", "#000000"), "ombres": ("ombres", "#5a5a5a"), "caches": ("caches", "#9e9e9e")}
         for nom, sortie in resume["sorties"].items():
             port = "caches" if nom == "caches" else "traces"

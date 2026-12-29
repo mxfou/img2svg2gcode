@@ -180,6 +180,47 @@ class TailleDessin(TypeNoeud):
         ctx.ajouter("taille", "taille.json", "taille", taille)
 
 
+def dimensions_svg(calque):
+    """(largeur, hauteur) d'un tracé, en unités du SVG."""
+    with open(calque["chemin"], encoding="utf-8") as f:
+        debut = f.read(2000)
+    largeur = ip._MOTIF_LARGEUR_SVG.search(debut)
+    hauteur = ip._MOTIF_HAUTEUR_SVG.search(debut)
+    if not largeur or not hauteur:
+        raise ValueError(f"{calque['nom']} : largeur ou hauteur du SVG introuvable")
+    return float(largeur.group(1)), float(hauteur.group(1))
+
+
+def _mm(x):
+    return f"{x:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def morceaux_perdus(calques, facteur, nettoyage):
+    """Avertissements pour les tracés écrits en morceaux d'une longueur
+    minimale (méta `prepare_pour` : 3D en traits, Remplissage) que le
+    nettoyage retirerait : le dessin a été préparé pour une autre taille que
+    celle du G-code, ou le nettoyage dépasse leurs morceaux."""
+    messages = []
+    for calque in calques:
+        prevu = calque["meta"].get("prepare_pour")
+        if not prevu or nettoyage <= 0:
+            continue
+        morceau = prevu["morceau_mm"] * facteur / prevu["mm_par_unite"]
+        if morceau >= nettoyage - 1e-9:
+            continue
+        message = (f"{calque['nom']} : ses morceaux de {_mm(morceau)} mm passent sous "
+                   f"le nettoyage ({_mm(nettoyage)} mm), une partie des traits est perdue")
+        if facteur < prevu["mm_par_unite"] * (1 - 1e-6):
+            largeur = dimensions_svg(calque)[0]
+            message += (f" : il a été préparé pour {_mm(prevu['mm_par_unite'] * largeur)} mm de large, et le G-code "
+                        f"le trace sur {_mm(facteur * largeur)} mm. Brancher la même « Taille du dessin » sur "
+                        "les deux nœuds")
+        else:
+            message += f" : régler le nettoyage à {_mm(prevu['morceau_mm'] - 0.05)} mm ou moins"
+        messages.append(message)
+    return messages
+
+
 class GCode(TypeNoeud):
     id = "gcode"
     parallelisme = "calques"
@@ -216,7 +257,8 @@ class GCode(TypeNoeud):
                 aide="la page du traceur remplace les deux Z par les hauteurs du stylo du jour"),
         Reglage("z_pose", "stylo posé : Z (mm)", "reel", -3.0, -6, 0, 0.1),
     )
-    fonctions = (reglages_taille, _preparer_encre, ip.optimiser_traces, ip._construire_arbre,
+    fonctions = (reglages_taille, dimensions_svg, _mm, morceaux_perdus, _preparer_encre, ip.optimiser_traces,
+                 ip._construire_arbre,
                  ip._ecrire_svg_segments, traceur.nombre, traceur.dimensions_feuille, traceur._borne,
                  traceur.placer, traceur.commandes, traceur._trapeze, traceur.bilan, traceur.texte_gcode)
 
@@ -228,13 +270,7 @@ class GCode(TypeNoeud):
         """mm par unité du SVG, d'après le premier tracé. En mm par pixel, le
         facteur se rapporte à l'image source : un tracé fait sur une image
         agrandie est réduit d'autant, et le dessin garde sa taille."""
-        with open(calque["chemin"], encoding="utf-8") as f:
-            debut = f.read(2000)
-        largeur = ip._MOTIF_LARGEUR_SVG.search(debut)
-        hauteur = ip._MOTIF_HAUTEUR_SVG.search(debut)
-        if not largeur or not hauteur:
-            raise ValueError(f"{calque['nom']} : largeur ou hauteur du SVG introuvable")
-        largeur, hauteur = float(largeur.group(1)), float(hauteur.group(1))
+        largeur, hauteur = dimensions_svg(calque)
         mode, valeur = reglages["taille_mode"], reglages["taille_valeur"]
         if mode == "largeur_mm":
             return valeur / largeur
@@ -260,6 +296,8 @@ class GCode(TypeNoeud):
         for calque in calques:  # un G-code par encre, ses calques dans l'ordre reçu
             groupes.setdefault(encre(calque), []).append(calque)
         print(f"G-code de {len(groupes)} encres, {facteur:.6g} mm par unité du tracé")
+        for message in morceaux_perdus(calques, facteur, r["nettoyage"]):
+            ctx.avertir(message)
         encres = {nom: membres[0]["meta"].get("encre") or {"nom": nom} for nom, membres in groupes.items()}
         reglages = {c: r[c] for c in ("feuille", "orientation", "marge", "vitesse", "z_leve", "z_pose")}
         bilans = executer_en_parallele(_preparer_encre, [

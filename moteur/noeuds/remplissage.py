@@ -515,7 +515,8 @@ class Remplissage(TypeNoeud):
                 ctx.avertir(f"{zone['nom']} : {message}")
             metres = resume["longueur"] * tache[3] / 1000
             ctx.journal(f"   {zone['nom']} : {resume['zones']} zones, {metres:.1f} m à tracer")
-            ctx.ajouter("traces", f"{zone['nom']}.svg", zone["nom"], zone["meta"])
+            ctx.ajouter("traces", f"{zone['nom']}.svg", zone["nom"],
+                        {**zone["meta"], "prepare_pour": {"mm_par_unite": tache[3], "morceau_mm": LONGUEUR_MORCEAU_MM}})
 
 
 enregistrer(Remplissage())

@@ -419,7 +419,7 @@ def test_mm_par_pixel_comme_le_g_code(tmp_path):
     assert traits3d.mm_par_pixel(None, 2000, 1500) == pytest.approx(0.1)
 
 
-def _toile_relief(donnees, reglages_traits, avec_taille=True):
+def _toile_relief(donnees, reglages_traits, avec_taille=True, gcode_taille=True, reglages_gcode=None):
     import io
     from PIL import Image
     y, x = np.mgrid[:120, :180]
@@ -434,7 +434,8 @@ def _toile_relief(donnees, reglages_traits, avec_taille=True):
         "taille": {"type": "taille_dessin", "reglages": {"taille_valeur": 150}},
         "traits": {"type": "traits3d", "reglages": reglages_traits,
                    "entrees": {"objet": lien("relief", "objet"), **({"taille": lien("taille", "taille")} if avec_taille else {})}},
-        "gcode": {"type": "gcode", "entrees": {"traces": lien("traits", "traces"), "taille": lien("taille", "taille")}}})
+        "gcode": {"type": "gcode", "reglages": reglages_gcode or {},
+                  "entrees": {"traces": lien("traits", "traces"), **({"taille": lien("taille", "taille")} if gcode_taille else {})}}})
     toile = mt.valider(toile)[0]
     donnees.enregistrer(ident, toile)
     execution.executer(toile, donnees.dossier_toile(ident), donnees.env)
@@ -459,6 +460,25 @@ def test_relief_en_traits_jusqu_au_g_code(donnees):
     assert set(gcode) == {"traits", "ombres"}
     assert gcode["traits"]["ecrit_mm"] == pytest.approx(longueur_svg * 150 / 2000, rel=0.01)
     assert not etats["gcode"]["resultat"]["avertissements"]
+
+
+def test_le_g_code_previent_des_morceaux_perdus(donnees):
+    # 3D en traits préparé pour 150 mm de large, G-code à 100 mm : morceaux de 1,05 × 100 / 150 = 0,7 mm
+    etats = _toile_relief(donnees, {"style": "tranches", "tranches": 40}, gcode_taille=False,
+                          reglages_gcode={"taille_valeur": 100})
+    meta = etats["traits"]["resultat"]["sorties"]["traces"][0]["meta"]
+    assert meta["prepare_pour"] == {"mm_par_unite": pytest.approx(150 / 2000), "morceau_mm": 1.05}
+    avertissements = etats["gcode"]["resultat"]["avertissements"]
+    assert len(avertissements) == 1 and avertissements[0] == (
+        "traits : ses morceaux de 0,7 mm passent sous le nettoyage (1 mm), une partie des traits est perdue : il a "
+        "été préparé pour 150 mm de large, et le G-code le trace sur 100 mm. Brancher la même « Taille du dessin » "
+        "sur les deux nœuds")
+    # plus grand que prévu : rien de perdu ; nettoyage au-dessus des morceaux : prévenu aussi
+    from moteur.noeuds.trace import morceaux_perdus
+    calque = {"nom": "traits", "chemin": "", "meta": meta}
+    assert morceaux_perdus([calque], 0.1, 1.0) == []
+    assert morceaux_perdus([calque], 150 / 2000, 0) == []
+    assert morceaux_perdus([calque], 150 / 2000, 1.5)[0].endswith("régler le nettoyage à 1 mm ou moins")
 
 
 def test_trop_de_segments(donnees, monkeypatch):

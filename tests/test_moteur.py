@@ -739,6 +739,14 @@ def test_taille_du_dessin_et_remplissage_dans_une_toile(donnees):
     etats = execution.etats(t, donnees.dossier_toile(ident), donnees.env)
     assert all(e["etat"] == "a_jour" for e in etats.values()), etats
     assert etats["gcode"]["resultat"]["infos"]["facteur_mm"] == 120 / 60  # l'entrée remplace les 50 mm
+    prevu = etats["remplissage"]["resultat"]["sorties"]["traces"][0]["meta"]["prepare_pour"]
+    assert prevu == {"mm_par_unite": 2, "morceau_mm": 1.05} and not etats["gcode"]["resultat"]["avertissements"]
+    # G-code sans la taille : 50 mm au lieu des 120 prévus, les morceaux passent sous le nettoyage
+    autre = copy.deepcopy(t)
+    del autre["noeuds"]["gcode"]["entrees"]["taille"]
+    execution.executer(autre, donnees.dossier_toile(ident), donnees.env)
+    gcode = execution.etats(autre, donnees.dossier_toile(ident), donnees.env)["gcode"]["resultat"]
+    assert "préparé pour 120 mm de large, et le G-code le trace sur 50 mm" in gcode["avertissements"][0]
     # sans taille branchée, le Remplissage est incomplet et le G-code garde ses réglages
     del t["noeuds"]["remplissage"]["entrees"]["taille"]
     del t["noeuds"]["gcode"]["entrees"]["taille"]

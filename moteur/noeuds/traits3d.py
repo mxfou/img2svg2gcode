@@ -389,7 +389,8 @@ def dessiner(chemin_objet, dossier, r, taille=None):
         ombres = hachures(tampon, tons, int(r["paliers"]), float(r["espacement"]))
     del tampon
 
-    longueur = LONGUEUR_MORCEAU_MM / mm_par_pixel(taille, largeur, hauteur)
+    mm_px = mm_par_pixel(taille, largeur, hauteur)
+    longueur = LONGUEUR_MORCEAU_MM / mm_px
     sorties = {}
     traits = _polylignes(vus, longueur)
     a_part = r["ombres"] and r["ombres_stylo"]
@@ -404,4 +405,5 @@ def dessiner(chemin_objet, dossier, r, taille=None):
         ecrire_svg(dossier / "caches.svg", largeur, hauteur, np.empty((0, 4)), polylignes)
         sorties["caches"] = {"segments": int(len(caches)), "longueur": _longueur(np.empty((0, 4)), polylignes)}
     shutil.rmtree(dossier / ".trois_d", ignore_errors=True)
-    return {"largeur": largeur, "hauteur": hauteur, "triangles": int(len(triangles)), "sorties": sorties}
+    return {"largeur": largeur, "hauteur": hauteur, "mm_par_px": mm_px, "triangles": int(len(triangles)),
+            "sorties": sorties}

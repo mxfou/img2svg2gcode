@@ -547,6 +547,6 @@ input[type="color"] { width: 2.4rem; height: 2rem; padding: 0.1rem; border-radiu
 .orienter-barre, .orienter-pied { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center;
   justify-content: space-between; margin-top: 0.6rem; }
 .orienter-pied { margin-bottom: 1rem; }
-.orienter-champ { display: flex; align-items: center; gap: 0.5rem; }
+.orienter-champ, .orienter-droit { display: flex; align-items: center; gap: 0.5rem; }
 .orienter-aide { margin-top: 0.5rem; }
 

@@ -2,6 +2,10 @@
 // (apercu3d.bin, écrit par Objet 3D ou Relief 3D), qu'on fait tourner au doigt
 // ou à la souris ; « Appliquer » écrit la vue dans les réglages du nœud.
 //
+// Glisser fait rouler l'objet comme une boule, autour de n'importe quel axe ;
+// la rotation obtenue est ramenée aux trois angles du nœud (voir angles).
+// « Garder l'objet droit » revient à tourner (de côté) puis incliner.
+//
 // La caméra est celle du moteur (moteur/maillage.py, camera et projeter) :
 // R = Ry(roulis) · Rx(élévation) · Rz(azimut) ; après rotation, X va à droite,
 // Y s'éloigne et Z monte ; à l'écran x = X, y = −Z ; en perspective (angle de
@@ -24,7 +28,6 @@ export function camera(azimut, elevation, roulis = 0) {
   const rz = [[Math.cos(a), -Math.sin(a), 0], [Math.sin(a), Math.cos(a), 0], [0, 0, 1]];
   const rx = [[1, 0, 0], [0, Math.cos(e), -Math.sin(e)], [0, Math.sin(e), Math.cos(e)]];
   const ry = [[Math.cos(r), 0, Math.sin(r)], [0, 1, 0], [-Math.sin(r), 0, Math.cos(r)]];
-  const produit = (m, n) => m.map((ligne) => [0, 1, 2].map((j) => ligne.reduce((s, v, k) => s + v * n[k][j], 0)));
   return produit(ry, produit(rx, rz));
 }
 
@@ -37,6 +40,37 @@ export function projeter([px, py, pz], rotation, champ) {
     return [X * k, -Z * k, 1 / (d + Y)];
   }
   return [X, -Z, -Y];
+}
+
+const produit = (m, n) => m.map((ligne) => [0, 1, 2].map((j) => ligne.reduce((s, v, k) => s + v * n[k][j], 0)));
+
+// Les angles (azimut, élévation, roulis) d'une rotation : l'inverse de camera.
+// Élévation ±90° (vue de dessus ou de dessous) : l'azimut est gardé, le
+// roulis prend le reste.
+export function angles(R, azimutAvant = 0) {
+  const sinE = Math.max(-1, Math.min(1, -R[1][2]));
+  const elevation = Math.asin(sinE) / DEGRE;
+  if (Math.hypot(R[1][0], R[1][1]) > 1e-9) {
+    return { azimut: Math.atan2(R[1][0], R[1][1]) / DEGRE, elevation, roulis: Math.atan2(R[0][2], R[2][2]) / DEGRE };
+  }
+  const a = azimutAvant * DEGRE;
+  const roulis = sinE > 0 ? Math.atan2(R[0][1], R[0][0]) + a : Math.atan2(-R[0][1], R[0][0]) - a;
+  return { azimut: azimutAvant, elevation, roulis: roulis / DEGRE };
+}
+
+// La vue après un glissé de (dx, dy) pixels (y vers le bas), à `pas` degrés
+// par pixel : l'objet roule autour de l'axe de l'écran perpendiculaire au
+// geste (vers la droite : autour de la verticale, vers le bas : autour de
+// l'horizontale), comme on fait tourner une boule.
+export function tourner(vue, dx, dy, pas = 0.4) {
+  const longueur = Math.hypot(dx, dy);
+  if (!longueur) return { azimut: vue.azimut, elevation: vue.elevation, roulis: vue.roulis };
+  const [ux, uz] = [dy / longueur, dx / longueur];  // axe dans le repère de la vue (Y s'éloigne)
+  const t = longueur * pas * DEGRE, c = Math.cos(t), s = Math.sin(t), v = 1 - c;
+  const delta = [[c + ux * ux * v, -uz * s, ux * uz * v],
+                 [uz * s, c, -ux * s],
+                 [ux * uz * v, ux * s, c + uz * uz * v]];
+  return angles(produit(delta, camera(vue.azimut, vue.elevation, vue.roulis)), vue.azimut);
 }
 
 // Angle ramené entre −180 et 180°, au dixième
@@ -83,6 +117,9 @@ export async function ouvrirOrienter(ed, id) {
   const vue = { azimut: reglages.azimut ?? 30, elevation: reglages.elevation ?? 25, roulis: reglages.roulis ?? 0,
                 perspective: reglages.perspective ?? 25 };
   let zoom = 1;
+  const droit = el("input", { type: "checkbox" });
+  droit.checked = localStorage.getItem("orienter.droit") === "1";
+  droit.addEventListener("change", () => localStorage.setItem("orienter.droit", droit.checked ? "1" : "0"));
   const canevas = el("canvas", { class: "orienter-canevas", "aria-label": "objet 3D à faire tourner" });
   const valeurs = el("span", { class: "discret orienter-valeurs" });
   const champ = el("input", { type: "range", min: 0, max: 120, step: 1, value: vue.perspective,
@@ -160,8 +197,15 @@ export async function ouvrirOrienter(ed, id) {
       zoom = borne(geste.zoom * maintenant.distance / Math.max(geste.deux.distance, 1), 0.2, 8);
       vue.roulis = geste.vue.roulis - (maintenant.angle - geste.deux.angle) / DEGRE;
     } else if (!geste.deux) {
-      vue.azimut = geste.vue.azimut + (e.clientX - geste.x) * 0.4;
-      vue.elevation = borne(geste.vue.elevation + (e.clientY - geste.y) * 0.4, -90, 90);
+      const pas = e.shiftKey ? 0.04 : 0.4;  // Maj : dix fois plus fin
+      const [dx, dy] = [e.clientX - geste.x, e.clientY - geste.y];
+      geste.x = e.clientX; geste.y = e.clientY;
+      if (droit.checked) {
+        vue.azimut += dx * pas;
+        vue.elevation = borne(vue.elevation + dy * pas, -90, 90);
+      } else {
+        Object.assign(vue, tourner(vue, dx, dy, pas));
+      }
     }
     dessiner();
   });
@@ -185,8 +229,8 @@ export async function ouvrirOrienter(ed, id) {
     notifier("Vue appliquée : calcule le nœud pour voir le dessin (Ctrl+Z l'annule).");
   };
   const fond = fenetre("orienter", "Orienter l'objet",
-    el("p", { class: "discret orienter-aide" }, "Glisse pour tourner l'objet (de côté) et l'incliner (de haut en bas) ; "
-      + "deux doigts pour le pencher et zoomer, la molette pour zoomer. Le cadre pointillé est celui du dessin ; "
+    el("p", { class: "discret orienter-aide" }, "Glisse pour faire rouler l'objet dans tous les sens (Maj : dix fois plus "
+      + "fin) ; deux doigts pour le pencher et zoomer, la molette pour zoomer. Le cadre pointillé est celui du dessin ; "
       + "les traits cachés ne sont retirés qu'au calcul du nœud."
       + (recu.perime ? " L'objet a changé depuis son dernier calcul : c'est l'ancien qui est montré." : "")),
     canevas,
@@ -195,6 +239,8 @@ export async function ouvrirOrienter(ed, id) {
         Object.assign(vue, valeurs_);
         dessiner();
       } }, nom))),
+      el("label", { class: "orienter-droit", title: "glisser le tourne de côté et l'incline seulement, sans le pencher" },
+        droit, "garder l'objet droit"),
       el("label", { class: "orienter-champ" }, libelleChamp, champ)),
     el("div", { class: "orienter-pied" }, valeurs,
       el("span", { class: "actions" },

@@ -68,7 +68,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 import img_process as ip
-from moteur import execution, ordonnanceur, registre, traceur
+from moteur import execution, objets3d, ordonnanceur, registre, traceur
 from moteur import toile as mt
 from moteur.donnees import TOILE_GENERATION, ConflitRevision, Donnees, ModeleExistant, PaletteExistante
 from moteur.lanceur import Lanceur, LanceurIndisponible
@@ -81,7 +81,7 @@ RACINE = Path(__file__).resolve().parent
 DOSSIER_WEB = RACINE / "web"
 
 TAILLE_MAX_ENVOI = 40 * 1024 * 1024  # image envoyée (octets)
-TAILLE_MAX_OBJET = 64 * 1024 * 1024  # objet 3D envoyé (STL, OBJ)
+TAILLE_MAX_OBJET = objets3d.OCTETS_MAX  # objet 3D envoyé (STL, OBJ, glTF, .zip), ou un fichier de texture
 TAILLE_MAX_TOILE = 2 * 1024 * 1024   # document JSON d'une toile
 TAILLE_MINIATURE_MAX = 2000          # px
 MOTIF_NOM_FICHIER = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
@@ -835,10 +835,9 @@ async def route_objets3d(request):
     return JSONResponse({"objets": await run_in_threadpool(request.app.state.donnees.objets3d.lister)})
 
 
-async def route_objet3d_ajouter(request):
-    """Fichier STL ou OBJ brut dans le corps de la requête ; son nom d'origine
-    dans l'en-tête X-Nom-Fichier (encodé URL). 201 (nouveau) ou 200 (déjà là)."""
-    donnees = request.app.state.donnees
+async def _fichier_envoye(request):
+    """(nom d'origine (en-tête X-Nom-Fichier, encodé URL), octets) du fichier
+    brut dans le corps de la requête."""
     nom = os.path.basename(urllib.parse.unquote(request.headers.get("x-nom-fichier", "objet")))[:120] or "objet"
     morceaux, taille = [], 0
     async for morceau in request.stream():
@@ -848,11 +847,52 @@ async def route_objet3d_ajouter(request):
         morceaux.append(morceau)
     if not taille:
         raise HTTPException(400, "fichier vide")
+    return nom, b"".join(morceaux)
+
+
+def _erreur_objet(e):
+    return HTTPException(413 if "trop" in str(e) or "au plus" in str(e) else 400, str(e))
+
+
+async def route_objet3d_ajouter(request):
+    """Fichier STL, OBJ, GLB, glTF ou .zip (un objet et ses textures) brut
+    dans le corps de la requête ; son nom d'origine dans l'en-tête
+    X-Nom-Fichier (encodé URL). 201 (nouveau) ou 200 (déjà là)."""
+    nom, octets = await _fichier_envoye(request)
     try:
-        fiche = await run_in_threadpool(donnees.objets3d.ajouter, b"".join(morceaux), nom)
+        fiche = await run_in_threadpool(request.app.state.donnees.objets3d.ajouter, octets, nom)
     except ValueError as e:
-        raise HTTPException(413 if "trop" in str(e) or "au plus" in str(e) else 400, str(e)) from None
+        raise _erreur_objet(e) from None
     return JSONResponse(fiche, status_code=200 if fiche.get("deja") else 201)
+
+
+async def route_objet3d_fiche(request):
+    fiche = request.app.state.donnees.objets3d.fiche(request.path_params["objet"])
+    if fiche is None:
+        raise HTTPException(404, "objet 3D inconnu")
+    return JSONResponse(fiche)
+
+
+async def route_objet3d_textures(request):
+    """Un fichier de texture de l'objet (.mtl, image, .bin d'un glTF, ou un
+    .zip de tout cela), brut, son nom dans X-Nom-Fichier : la fiche à jour."""
+    nom, octets = await _fichier_envoye(request)
+    try:
+        fiche = await run_in_threadpool(request.app.state.donnees.objets3d.ajouter_annexes,
+                                        request.path_params["objet"], {nom: octets})
+    except KeyError:
+        raise HTTPException(404, "objet 3D inconnu") from None
+    except ValueError as e:
+        raise _erreur_objet(e) from None
+    return JSONResponse(fiche)
+
+
+async def route_objet3d_textures_retirer(request):
+    try:
+        fiche = await run_in_threadpool(request.app.state.donnees.objets3d.retirer_annexes, request.path_params["objet"])
+    except KeyError:
+        raise HTTPException(404, "objet 3D inconnu") from None
+    return JSONResponse(fiche)
 
 
 async def route_objet3d_apercu(request):
@@ -864,9 +904,9 @@ async def route_objet3d_apercu(request):
 
 
 async def route_objet3d_fichier(request):
-    objets3d = request.app.state.donnees.objets3d
+    magasin = request.app.state.donnees.objets3d
     objet = request.path_params["objet"]
-    chemin, fiche = objets3d.chemin(objet), objets3d.fiche(objet)
+    chemin, fiche = magasin.chemin(objet), magasin.fiche(objet)
     if chemin is None:
         raise HTTPException(404, "objet 3D inconnu")
     nom = re.sub(r"[^\w. -]+", "_", fiche.get("nom") or chemin.name)
@@ -1554,7 +1594,10 @@ def creer_app(dossier_donnees=None, local=False, hotes=None, venice=None):
         Route("/api/objets3d", route_objet3d_ajouter, methods=["POST"]),
         Route("/api/objets3d/{objet:str}/apercu.svg", route_objet3d_apercu, methods=["GET"]),
         Route("/api/objets3d/{objet:str}/fichier", route_objet3d_fichier, methods=["GET"]),
+        Route("/api/objets3d/{objet:str}", route_objet3d_fiche, methods=["GET"]),
         Route("/api/objets3d/{objet:str}", route_objet3d_supprimer, methods=["DELETE"]),
+        Route("/api/objets3d/{objet:str}/textures", route_objet3d_textures, methods=["POST"]),
+        Route("/api/objets3d/{objet:str}/textures", route_objet3d_textures_retirer, methods=["DELETE"]),
         Route("/api/objets3d/{objet:str}/toile", route_objet3d_toile, methods=["POST"]),
         Route("/api/generation", route_generation, methods=["POST"]),
         Route("/api/toiles", route_toiles, methods=["GET"]),

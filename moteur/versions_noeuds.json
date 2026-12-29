@@ -51,6 +51,10 @@
   "version": 1,
   "code": "276ffc4664d0bc87"
  },
+ "image3d": {
+  "version": 1,
+  "code": "2625b6629d52c00c"
+ },
  "niveaux": {
   "version": 1,
   "code": "aca9a40d43192fa8"
@@ -61,7 +65,7 @@
  },
  "objet3d": {
   "version": 1,
-  "code": "511337b3dab70641"
+  "code": "71db2dfed55233bd"
  },
  "palette": {
   "version": 1,
@@ -77,7 +81,7 @@
  },
  "relief3d": {
   "version": 1,
-  "code": "4bbb8ca38ac00d78"
+  "code": "2d04f2fbe3121234"
  },
  "remplissage": {
   "version": 1,

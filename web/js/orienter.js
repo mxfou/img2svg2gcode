@@ -99,9 +99,30 @@ export function memesObjets(toile, id) {
     && n.entrees?.objet?.[0]?.noeud === lien.noeud && n.entrees?.objet?.[0]?.port === lien.port);
 }
 
+// Le nœud dont « Orienter… » règle la vue : la Vue 3D branchée sur `id`, ou `id` lui-même
+export function cibleVue(toile, id) {
+  const lien = toile.noeuds[id]?.entrees?.vue?.[0];
+  return lien && toile.noeuds[lien.noeud]?.type === "vue3d" ? lien.noeud : id;
+}
+
+// Les nœuds alimentés par la Vue 3D `vue`
+export function noeudsDeLaVue(toile, vue) {
+  return Object.keys(toile.noeuds).filter((n) => toile.noeuds[n].entrees?.vue?.[0]?.noeud === vue);
+}
+
+// Le nœud dont l'objet sert d'aperçu : `id`, ou pour une Vue 3D le premier
+// nœud qu'elle alimente qui reçoit un objet
+export function noeudApercu(toile, id) {
+  if (toile.noeuds[id]?.type !== "vue3d") return id;
+  return noeudsDeLaVue(toile, id).find((n) => toile.noeuds[n].entrees?.objet?.length) ?? id;
+}
+
 // L'objet reçu par le nœud `id` : adresse de son aperçu (null s'il manque),
 // et le nœud à calculer d'abord
 export function apercuRecu(ed, id) {
+  if (ed.toile.noeuds[id]?.type === "vue3d") {
+    return { message: "Branche cette vue sur un nœud 3D (3D en traits, Image d'un objet 3D) : son objet apparaîtra." };
+  }
   const lien = ed.toile.noeuds[id]?.entrees?.objet?.[0];
   if (!lien) return { message: "Branche d'abord un objet 3D (Objet 3D, Relief 3D) sur ce nœud." };
   const resultat = ed.etats[lien.noeud]?.resultat;
@@ -112,7 +133,10 @@ export function apercuRecu(ed, id) {
 }
 
 export async function ouvrirOrienter(ed, id) {
-  const recu = apercuRecu(ed, id);
+  // la vue réglée est celle de `cible` (la Vue 3D partagée, s'il y en a une) ; l'objet montré, celui de `apercu`
+  const cible = cibleVue(ed.toile, id), apercu = noeudApercu(ed.toile, id);
+  const partagee = ed.toile.noeuds[cible].type === "vue3d";
+  const recu = apercuRecu(ed, apercu);
   if (!recu.url) { notifier(recu.message, true); return; }
   let segments;
   try {
@@ -123,7 +147,7 @@ export async function ouvrirOrienter(ed, id) {
     notifier(e.message, true);
     return;
   }
-  const reglages = ed.toile.noeuds[id].reglages || {};
+  const reglages = ed.toile.noeuds[cible].reglages || {};
   const vue = { azimut: reglages.azimut ?? 30, elevation: reglages.elevation ?? 25, roulis: reglages.roulis ?? 0,
                 perspective: reglages.perspective ?? 25 };
   let zoom = 1;
@@ -231,23 +255,48 @@ export async function ouvrirOrienter(ed, id) {
     dessiner();
   }, { passive: false });
 
-  // la même vue pour les autres nœuds du même objet : l'image tombe sous les traits
-  const freres = memesObjets(ed.toile, id).map(([autre, n]) => {
+  // les autres nœuds du même objet : partager la vue avec eux (une Vue 3D les alimente
+  // tous), ou les brancher aussi sur la vue déjà partagée ; ils restent superposés
+  const deja = new Set(partagee ? noeudsDeLaVue(ed.toile, cible) : [id]);
+  const candidats = [apercu, ...memesObjets(ed.toile, apercu).map(([autre]) => autre)].filter((n) => !deja.has(n));
+  const freres = candidats.map((autre) => {
+    const n = ed.toile.noeuds[autre];
     const caseFrere = el("input", { type: "checkbox" });
+    const nom = `« ${n.titre || typeNoeud(n.type)?.titre || n.type} » (${autre})`;
     return { id: autre, caseFrere, libelle: el("label", { class: "orienter-droit" }, caseFrere,
-      `même vue pour « ${n.titre || typeNoeud(n.type)?.titre || n.type} » (${autre})`) };
+      partagee ? `brancher aussi ${nom} sur cette vue` : `partager la vue avec ${nom}`) };
   });
   const appliquer = () => {
     const valeurs = { azimut: angle(vue.azimut), elevation: borne(Math.round(vue.elevation * 10) / 10, -90, 90),
                       roulis: angle(vue.roulis), perspective: vue.perspective };
-    const cibles = [id, ...freres.filter((f) => f.caseFrere.checked).map((f) => f.id)];
+    const coches = freres.filter((f) => f.caseFrere.checked).map((f) => f.id);
+    let nouvelle = null;
     ed.modifier((toile) => {
-      for (const cible of cibles) toile.noeuds[cible].reglages = { ...toile.noeuds[cible].reglages, ...valeurs };
-    }, { redessiner: false });
+      const brancher = (n, vueId) => {
+        toile.noeuds[n].entrees = { ...toile.noeuds[n].entrees, vue: [{ noeud: vueId, port: "vue" }] };
+      };
+      if (!partagee && coches.length) {
+        // une Vue 3D, avec cette vue et la lumière du nœud, en haut à gauche des nœuds qu'elle alimente
+        const source = toile.noeuds[id];
+        const groupe = [id, ...coches].map((n) => toile.noeuds[n].position || [0, 0]);
+        nouvelle = ed.nouvelIdentifiant("vue3d", toile.noeuds);
+        toile.noeuds[nouvelle] = {
+          type: "vue3d", entrees: {},
+          position: [Math.min(...groupe.map((p) => p[0])) - 260, Math.min(...groupe.map((p) => p[1])) - 200],
+          reglages: { ...valeurs, lumiere: true, lumiere_azimut: source.reglages?.lumiere_azimut ?? -45,
+                      lumiere_hauteur: source.reglages?.lumiere_hauteur ?? 45 } };
+        for (const n of [id, ...coches]) brancher(n, nouvelle);
+      } else {
+        toile.noeuds[cible].reglages = { ...toile.noeuds[cible].reglages, ...valeurs };
+        for (const n of coches) brancher(n, cible);
+      }
+    }, { redessiner: coches.length > 0 });
     ed.selectionChangee?.();  // l'inspecteur montre les nouveaux angles
     fond.fermer(true);
-    notifier(`Vue appliquée${cibles.length > 1 ? ` à ${cibles.length} nœuds` : ""} : calcule pour voir le résultat `
-      + "(Ctrl+Z l'annule).");
+    const nombre = noeudsDeLaVue(ed.toile, nouvelle || cible).length;
+    notifier((nouvelle ? `Vue partagée par ${nombre} nœuds (nœud « Vue 3D », ${nouvelle})`
+      : partagee ? `Vue appliquée aux ${nombre} nœuds qui la partagent` : "Vue appliquée")
+      + " : calcule pour voir le résultat (Ctrl+Z l'annule).");
   };
   const fond = fenetre("orienter", "Orienter l'objet",
     el("p", { class: "discret orienter-aide" }, "Glisse pour faire rouler l'objet dans tous les sens (Maj : dix fois plus "

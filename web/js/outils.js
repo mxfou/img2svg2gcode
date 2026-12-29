@@ -86,6 +86,14 @@ export function texteTaille(meta) {
            mm_par_px: `${valeur} mm par pixel` }[meta.taille_mode] || "";
 }
 
+// Vue 3D (sortie du nœud Vue 3D), en texte
+export function texteVue(meta) {
+  if (!meta) return "";
+  const n = (v) => String(Math.round(v * 10) / 10).replace(".", ",");
+  return `tourner ${n(meta.azimut)}° · incliner ${n(meta.elevation)}° · pencher ${n(meta.roulis)}°`
+    + (meta.lumiere ? " · lumière partagée" : "");
+}
+
 export function pastille(hex) {
   return el("span", { class: "pastille", style: { background: hex || "transparent" } });
 }

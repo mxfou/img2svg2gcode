@@ -53,7 +53,7 @@
  },
  "image3d": {
   "version": 1,
-  "code": "2625b6629d52c00c"
+  "code": "c74798d552109efc"
  },
  "niveaux": {
   "version": 1,
@@ -109,7 +109,7 @@
  },
  "traits3d": {
   "version": 1,
-  "code": "fb3c5d550ee7186c"
+  "code": "0feb732139ff22d0"
  },
  "venice_agrandir": {
   "version": 1,
@@ -126,5 +126,9 @@
  "venice_modifier": {
   "version": 1,
   "code": "77747b8162509577"
+ },
+ "vue3d": {
+  "version": 1,
+  "code": "63624ea8d6522d1c"
  }
 }

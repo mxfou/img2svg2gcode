@@ -35,6 +35,7 @@ TYPES_DONNEES = {
     "dessin": "dessin SVG en mm (à télécharger)",
     "palette": "palette de couleurs",
     "objet3d": "objet 3D (maillage)",
+    "vue": "vue 3D (angles et lumière)",
 }
 MOTIF_NOM_CALQUE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MOTIF_HEX = re.compile(r"^#[0-9a-f]{6}$")

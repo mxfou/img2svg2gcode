@@ -1,9 +1,16 @@
 {
  "titre": "Couleurs et traits 3D",
- "description": "L'image de l'objet (sa texture ou ses couleurs, éclairée) découpée en aplats, un par stylo, et par-dessus ses arêtes et contours au trait, traits cachés retirés : deux G-code de la même taille qui tombent l'un sur l'autre. Garder la même vue pour les deux nœuds (« Orienter… » le propose).",
+ "description": "L'image de l'objet (sa texture ou ses couleurs, éclairée) découpée en aplats, un par stylo, et par-dessus ses arêtes et contours au trait, traits cachés retirés : deux G-code de la même taille qui tombent l'un sur l'autre. Une seule vue (nœud Vue 3D) pour les deux : « Orienter… » sur l'un les tourne ensemble.",
  "noeuds": {
   "taille": {
    "type": "taille_dessin",
+   "position": [
+    260,
+    -520
+   ]
+  },
+  "vue": {
+   "type": "vue3d",
    "position": [
     260,
     -260
@@ -14,7 +21,15 @@
    "position": [
     260,
     0
-   ]
+   ],
+   "entrees": {
+    "vue": [
+     {
+      "noeud": "vue",
+      "port": "vue"
+     }
+    ]
+   }
   },
   "separation": {
    "type": "separation_couleurs",
@@ -164,6 +179,12 @@
      {
       "noeud": "taille",
       "port": "taille"
+     }
+    ],
+    "vue": [
+     {
+      "noeud": "vue",
+      "port": "vue"
      }
     ]
    }

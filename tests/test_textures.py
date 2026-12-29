@@ -357,6 +357,43 @@ def test_couleurs_des_sommets(tmp_path):
     assert haut[2] > 200 and haut[0] < 60 and bas[0] > 200 and bas[2] < 60  # bleu en haut (z = 10), rouge en bas
 
 
+def test_vue_partagee(donnees):
+    """Une Vue 3D branchée sur 3D en traits et Image d'un objet 3D : ils prennent sa vue (et sa lumière, si
+    elle la partage), et restent superposés."""
+    from test_3d import stl_binaire
+    vue = {"azimut": -70.0, "elevation": 40.0, "roulis": 15.0, "perspective": 0.0}
+    lumiere = {"lumiere_azimut": 60.0, "lumiere_hauteur": 10.0}
+    image = {"largeur": 600, "rendu": "gris", "lissage": 1}
+    noeuds = {
+        "vue": {"type": "vue3d", "reglages": {**vue, **lumiere}},
+        "traits": {"type": "traits3d", "reglages": {"style": "contour", "caches": False, "largeur": 600},
+                   "entrees": {"objet": lien("objet", "objet"), "vue": lien("vue", "vue")}},
+        "image": {"type": "image3d", "reglages": image, "entrees": {"objet": lien("objet", "objet"), "vue": lien("vue", "vue")}},
+        "temoin": {"type": "image3d", "reglages": {**image, **vue, **lumiere}, "entrees": {"objet": lien("objet", "objet")}},
+    }
+    _, ident, toile = _toile_objet(donnees, stl_binaire(), "cube.stl", noeuds)
+    dossier = donnees.dossier_toile(ident)
+    execution.executer(toile, dossier, donnees.env)
+    etats = execution.etats(toile, dossier, donnees.env)
+    lire = lambda nom, fichier="image.png": np.asarray(Image.open(f"{etats[nom]['resultat']['dossier']}/{fichier}"))
+    assert etats["vue"]["resultat"]["sorties"]["vue"][0]["meta"] == {**vue, "lumiere": True, **lumiere}
+    assert (lire("image") == lire("temoin")).all()  # la vue et la lumière de la Vue 3D, pas les siennes
+    import re
+    chemins = " ".join(re.findall(r' d="([^"]+)"', Path(f"{etats['traits']['resultat']['dossier']}/traits.svg").read_text()))
+    xy = np.array(re.findall(r"([-\d.]+) ([-\d.]+)", chemins), dtype=float)
+    colonnes = np.nonzero(lire("image", "masque.png").max(0) > 127)[0]
+    assert abs(colonnes.min() - xy[:, 0].min()) <= 1 and abs(colonnes.max() + 1 - xy[:, 0].max()) <= 1
+    # la vue changée : les deux sont à recalculer ; la lumière plus partagée : l'image reprend la sienne
+    toile["noeuds"]["vue"]["reglages"].update(azimut=-60.0, lumiere=False)
+    etats = execution.etats(toile, dossier, donnees.env)
+    assert etats["image"]["etat"] == etats["traits"]["etat"] == "perime" and etats["temoin"]["etat"] == "a_jour"
+    toile["noeuds"]["vue"]["reglages"]["azimut"] = -70.0
+    execution.executer(toile, dossier, donnees.env)
+    etats = execution.etats(toile, dossier, donnees.env)
+    assert etats["vue"]["resultat"]["sorties"]["vue"][0]["meta"] == {**vue, "lumiere": False}
+    assert not (lire("image") == lire("temoin")).all()
+
+
 # ---------------------------------------------------------------------------
 # Serveur et modèle
 # ---------------------------------------------------------------------------
@@ -391,6 +428,7 @@ def test_modele_couleurs_et_traits(donnees):
     noeuds = toile["noeuds"]
     for nom in ("image", "traits"):
         assert noeuds[correspondance[nom]]["entrees"]["objet"] == lien("objet", "objet")
+        assert noeuds[correspondance[nom]]["entrees"]["vue"] == lien(correspondance["vue"], "vue")
     assert noeuds[correspondance["rendu"]]["entrees"]["gcode"] == (lien(correspondance["gcode"], "gcode")
                                                                    + lien(correspondance["gcode_traits"], "gcode"))
     types = {m["nom"]: m["entree"] for m in mt.modeles()}

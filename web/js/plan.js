@@ -9,7 +9,7 @@
 //   ou glisser de l'une à l'autre ; lâcher sur le fond : ajouter un nœud branché.
 // Le plan ne modifie pas la toile : il appelle les `rappels` de l'éditeur.
 
-import { el, elSvg, pastille, texteTaille } from "./outils.js";
+import { el, elSvg, pastille, texteTaille, texteVue } from "./outils.js";
 import { typeNoeud, sortiesDuNoeud } from "./catalogue.js";
 import { urlFichier, urlMiniature, urlVignette, urlApercuObjet } from "./api.js";
 
@@ -233,6 +233,7 @@ export class Plan {
     if (resultat) {
       const premiere = resultat.sorties?.[type.sorties[0]?.nom] || [];
       if (type.sorties[0]?.type === "taille") legende = texteTaille(premiere[0]?.meta);
+      else if (type.sorties[0]?.type === "vue") legende = texteVue(premiere[0]?.meta);
       else if (type.sorties[0]?.type === "objet3d" && premiere[0]?.meta?.triangles) {
         legende = `${premiere[0].meta.triangles.toLocaleString("fr-FR")} triangles`;
       }
@@ -242,7 +243,7 @@ export class Plan {
       // première sortie qui se montre en image (le G-code se montre par son tracé)
       for (const sortie of source ? [] : type.sorties) {
         const calques = resultat.sorties?.[sortie.nom] || [];
-        if (!calques.length || ["gcode", "taille", "palette", "objet3d"].includes(sortie.type)) continue;
+        if (!calques.length || ["gcode", "taille", "palette", "objet3d", "vue"].includes(sortie.type)) continue;
         source = sortie.type === "traces" || sortie.type === "dessin"
           ? urlFichier(this.toileId, id, resultat.empreinte, calques[0].fichier)
           : urlMiniature(this.toileId, id, resultat.empreinte, calques[0].fichier, 240);

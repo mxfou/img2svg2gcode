@@ -9,6 +9,7 @@ matériaux et couleurs (voir maillage.ecrire), et ses textures à côté
 (`texture_<k>.<ext>`, nommées dans la méta `textures`, une par matériau).
 """
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -131,6 +132,72 @@ class Objet3D(TypeNoeud):
 enregistrer(Objet3D())
 
 
+REGLAGES_VUE = ("azimut", "elevation", "roulis", "perspective")
+REGLAGES_LUMIERE = ("lumiere_azimut", "lumiere_hauteur")
+
+
+def reglages_vue(remplace_par=""):
+    """La vue d'un objet 3D (moteur/maillage.py, camera et projeter) : les mêmes
+    réglages pour 3D en traits, Image d'un objet 3D et Vue 3D."""
+    return (
+        Reglage("azimut", "vue : tourner (°)", "reel", 30.0, -180, 180, 0.1, remplace_par=remplace_par),
+        Reglage("elevation", "vue : incliner (°, 90 : de dessus)", "reel", 25.0, -90, 90, 0.1, remplace_par=remplace_par),
+        Reglage("roulis", "vue : pencher (°)", "reel", 0.0, -180, 180, 0.1, remplace_par=remplace_par),
+        Reglage("perspective", "perspective : angle de champ (°, 0 : vue parallèle)", "reel", 25.0, 0, 120, 0.5,
+                remplace_par=remplace_par),
+    )
+
+
+def reglages_lumiere(remplace_par=""):
+    """La lumière, dans le repère de la vue (traits3d.direction_lumiere)."""
+    return (
+        Reglage("lumiere_azimut", "lumière : direction (°, 0 : de face, négatif : de gauche)", "reel", -45.0,
+                -180, 180, 1, remplace_par=remplace_par),
+        Reglage("lumiere_hauteur", "lumière : hauteur (°)", "reel", 45.0, 0, 90, 1, remplace_par=remplace_par),
+    )
+
+
+def vue_recue(ctx):
+    """Les réglages du nœud, sa vue (et sa lumière, si elle est partagée)
+    remplacée par celle du nœud Vue 3D branché sur son entrée « vue »."""
+    reglages = dict(ctx.reglages)
+    vues = ctx.entrees.get("vue") or []
+    if vues:
+        meta = vues[0]["meta"]
+        reglages.update({cle: meta[cle] for cle in REGLAGES_VUE})
+        if meta.get("lumiere"):
+            reglages.update({cle: meta[cle] for cle in REGLAGES_LUMIERE})
+        ctx.journal(f"   vue reçue du nœud {vues[0]['source']}" + (", lumière comprise" if meta.get("lumiere") else ""))
+    return reglages
+
+
+class Vue3D(TypeNoeud):
+    id = "vue3d"
+    titre = "Vue 3D"
+    categorie = "3D"
+    description = ("La vue d'un objet 3D, partagée : branchée sur plusieurs nœuds « 3D en traits » et « Image d'un "
+                   "objet 3D », elle remplace leurs réglages de vue (et de lumière, si elle la partage) ; changée "
+                   "ici ou dans « Orienter… » de l'un d'eux, elle les change tous, qui restent superposés. Les "
+                   "ombres hachurées tombent alors sur les ombres de l'image.")
+    sorties = (Port("vue", "vue", "vue"),)
+    reglages = (*reglages_vue(), Reglage("lumiere", "partager aussi la lumière", "booleen", True),
+                *reglages_lumiere())
+    fonctions = (reglages_vue, reglages_lumiere)
+
+    def executer(self, ctx):
+        r = ctx.reglages
+        vue = {cle: r[cle] for cle in REGLAGES_VUE}
+        vue["lumiere"] = bool(r["lumiere"])
+        if vue["lumiere"]:
+            vue.update({cle: r[cle] for cle in REGLAGES_LUMIERE})
+        with open(ctx.chemin("vue.json"), "w", encoding="utf-8") as f:
+            json.dump(vue, f)
+        ctx.ajouter("vue", "vue.json", "vue", vue)
+
+
+enregistrer(Vue3D())
+
+
 def grille_relief(hauteurs, hauteur_relative):
     """Maillage d'un relief : une grille de sommets (X selon les colonnes, Y
     selon les lignes, le haut de l'image au loin), Z = hauteur (0 à 1) ×
@@ -199,13 +266,11 @@ class Traits3D(TypeNoeud):
                    "dessin (celle du G-code) garde chaque morceau de trait au-dessus du nettoyage du G-code ; "
                    "sans elle, le dessin est supposé faire 200 mm de large.")
     entrees = (Port("objet", "objet3d", "objet 3D", multiple=False),
-               Port("taille", "taille", "taille du dessin", multiple=False, optionnel=True))
+               Port("taille", "taille", "taille du dessin", multiple=False, optionnel=True),
+               Port("vue", "vue", "vue 3D", multiple=False, optionnel=True))
     sorties = (Port("traces", "traces", "tracés"), Port("caches", "traces", "traits cachés"))
     reglages = (
-        Reglage("azimut", "vue : tourner (°)", "reel", 30.0, -180, 180, 0.1),
-        Reglage("elevation", "vue : incliner (°, 90 : de dessus)", "reel", 25.0, -90, 90, 0.1),
-        Reglage("roulis", "vue : pencher (°)", "reel", 0.0, -180, 180, 0.1),
-        Reglage("perspective", "perspective : angle de champ (°, 0 : vue parallèle)", "reel", 25.0, 0, 120, 0.5),
+        *reglages_vue("vue"),
         Reglage("largeur", "largeur du tracé (px)", "entier", 2000, 500, 4000, 100,
                 aide="la précision des lignes cachées ; la taille réelle se règle au G-code"),
         Reglage("style", "traits", "option", "aretes",
@@ -219,16 +284,14 @@ class Traits3D(TypeNoeud):
                        ("xyz", "les trois (X, Y et Z)"))),
         Reglage("tranches", "tranches : nombre (densité)", "entier", 80, 2, 2000, 1),
         Reglage("ombres", "ombres en hachures", "booleen", False),
-        Reglage("lumiere_azimut", "lumière : direction (°, 0 : de face, négatif : de gauche)", "reel", -45.0,
-                -180, 180, 1),
-        Reglage("lumiere_hauteur", "lumière : hauteur (°)", "reel", 45.0, 0, 90, 1),
+        *reglages_lumiere("vue:lumiere"),
         Reglage("paliers", "ombres : paliers", "entier", 3, 1, 4, 1,
                 aide="chaque palier plus sombre ajoute des hachures croisées"),
         Reglage("espacement", "ombres : espacement des hachures (px du tracé)", "reel", 12.0, 2, 200, 0.5),
         Reglage("ombres_stylo", "ombres sur un stylo à part", "booleen", False),
         Reglage("caches", "retirer les traits cachés (donnés sur la sortie « traits cachés »)", "booleen", True),
     )
-    fonctions = (traits3d.dessiner, traits3d.tranches, traits3d.aretes_a_tracer, traits3d.tampon_profondeur,
+    fonctions = (reglages_vue, reglages_lumiere, vue_recue, traits3d.dessiner, traits3d.tranches, traits3d.aretes_a_tracer, traits3d.tampon_profondeur,
                  traits3d.plans, traits3d.visibilite, traits3d._echantillons, traits3d._parties,
                  traits3d.decouper, traits3d.direction_lumiere, traits3d.eclairage, traits3d.hachures, traits3d.enchainer,
                  traits3d.ecrire_svg, traits3d._polylignes, traits3d._longueur, traits3d.mm_par_pixel,
@@ -245,7 +308,7 @@ class Traits3D(TypeNoeud):
         if len(objets) != 1:
             raise ValueError(f"{self.titre} : un seul objet 3D attendu, {len(objets)} reçus")
         taille = ctx.entrees.get("taille") or []
-        resume = traits3d.dessiner(objets[0]["chemin"], str(ctx.dossier), dict(ctx.reglages),
+        resume = traits3d.dessiner(objets[0]["chemin"], str(ctx.dossier), vue_recue(ctx),
                                    taille[0]["meta"] if taille else None)
         meta = {"largeur_source_px": resume["largeur"], "hauteur_source_px": resume["hauteur"],
                 "prepare_pour": {"mm_par_unite": resume["mm_par_px"], "morceau_mm": traits3d.LONGUEUR_MORCEAU_MM}}
@@ -269,23 +332,19 @@ class Image3D(TypeNoeud):
                    "« 3D en traits », l'image tombe exactement sous ses traits. Donne aussi la profondeur (le "
                    "plus proche en blanc, pour un Relief ou un filtre) et le masque de l'objet. La vue se règle "
                    "dans « Orienter… ».")
-    entrees = (Port("objet", "objet3d", "objet 3D", multiple=False),)
+    entrees = (Port("objet", "objet3d", "objet 3D", multiple=False),
+               Port("vue", "vue", "vue 3D", multiple=False, optionnel=True))
     sorties = (Port("image", "images", "image"), Port("profondeur", "images", "profondeur"),
                Port("masque", "images", "masque"))
     reglages = (
-        Reglage("azimut", "vue : tourner (°)", "reel", 30.0, -180, 180, 0.1),
-        Reglage("elevation", "vue : incliner (°, 90 : de dessus)", "reel", 25.0, -90, 90, 0.1),
-        Reglage("roulis", "vue : pencher (°)", "reel", 0.0, -180, 180, 0.1),
-        Reglage("perspective", "perspective : angle de champ (°, 0 : vue parallèle)", "reel", 25.0, 0, 120, 0.5),
+        *reglages_vue("vue"),
         Reglage("largeur", "largeur de l'image (px)", "entier", 2000, 200, 6000, 100,
                 aide="la même que « 3D en traits » pour que l'image tombe sous ses traits"),
         Reglage("rendu", "rendu", "option", "eclaire",
                 choix=(("eclaire", "couleurs éclairées (texture et lumière)"),
                        ("couleurs", "couleurs seules (la texture telle quelle)"),
                        ("gris", "gris éclairé (sans les couleurs)"))),
-        Reglage("lumiere_azimut", "lumière : direction (°, 0 : de face, négatif : de gauche)", "reel", -45.0,
-                -180, 180, 1),
-        Reglage("lumiere_hauteur", "lumière : hauteur (°)", "reel", 45.0, 0, 90, 1),
+        *reglages_lumiere("vue:lumiere"),
         Reglage("ambiance", "lumière ambiante (%)", "reel", 35.0, 0, 100, 1,
                 aide="la part de lumière venue de partout : plus haut, des ombres plus douces"),
         Reglage("fond", "fond", "option", "blanc",
@@ -293,7 +352,7 @@ class Image3D(TypeNoeud):
         Reglage("lissage", "bords adoucis (points par pixel, de côté)", "entier", 2, 1, 4, 1,
                 aide="1 : bords en escalier ; 2 à 4 : plus doux, plus long à calculer"),
     )
-    fonctions = (image3d.rendre, image3d.ponderations, image3d.reduction_texture, image3d._aires, image3d.charger_texture,
+    fonctions = (reglages_vue, reglages_lumiere, vue_recue, image3d.rendre, image3d.ponderations, image3d.reduction_texture, image3d._aires, image3d.charger_texture,
                  image3d.echantillonner, traits3d.tampon_profondeur, traits3d.plans, traits3d.eclairage,
                  traits3d.direction_lumiere, maillage.charger, maillage.charger_habillage, maillage.normaliser,
                  maillage.camera, maillage.projeter, maillage.cadrage, maillage.en_pixels, maillage.normales)
@@ -311,7 +370,7 @@ class Image3D(TypeNoeud):
         if ctx.reglages["rendu"] == "couleurs" and "textures" not in objet["meta"]:
             ctx.avertir("l'objet n'a ni texture ni couleur : sans lumière, ce n'est qu'une silhouette "
                         "(choisir « couleurs éclairées » ou « gris éclairé »)")
-        resume = image3d.rendre(objet["chemin"], textures, str(ctx.dossier), dict(ctx.reglages))
+        resume = image3d.rendre(objet["chemin"], textures, str(ctx.dossier), vue_recue(ctx))
         meta = {"largeur_source_px": resume["largeur"], "hauteur_source_px": resume["hauteur"]}
         for nom in ("image", "profondeur", "masque"):
             ctx.ajouter(nom, f"{nom}.png", nom, meta)

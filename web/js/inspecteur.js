@@ -2,7 +2,7 @@
 // nœud ; texte d'une note ; titre d'un cadre ; flèche ; ou, sans sélection,
 // la toile elle-même (nom, calcul, journal, anciens résultats).
 
-import { el, pastille, texteTaille, notifier, dialogue } from "./outils.js";
+import { el, pastille, texteTaille, texteVue, notifier, dialogue } from "./outils.js";
 import { api, envoyerTextures, urlFichier, urlMiniature, urlVignette, urlApercuObjet } from "./api.js";
 import { typeNoeud, valeurReglage, libelleTypeDonnees, sortiesDuNoeud } from "./catalogue.js";
 import { controleReglage } from "./formulaires.js";
@@ -10,7 +10,7 @@ import { choisirImage, choisirObjet3d, mesPalettes, ouvrirVisionneuse, pastilles
 import { formulaireVenice, dollars, ligneCompteVenice } from "./venice.js";
 import { calquesRecus, ouvrirRetouche, resumeRetouche } from "./retouche.js";
 import { ouvrirColorisation, ouvrirDetourage, resumeMarques, resumeTaches } from "./marques.js";
-import { apercuRecu, ouvrirOrienter } from "./orienter.js";
+import { apercuRecu, cibleVue, noeudApercu, noeudsDeLaVue, ouvrirOrienter } from "./orienter.js";
 
 const LIBELLES_ETAT = { a_jour: "à jour", perime: "périmé", jamais: "jamais calculé", incomplet: "incomplet" };
 const COULEURS_NOTES = ["#fff3b0", "#ffd6e0", "#cfe8ff", "#d4f5d0", "#e9e4dc"];
@@ -122,7 +122,7 @@ function panneauNoeud(ed, id) {
   // couleurs trouvées dans l'image (séparation automatique, palette tirée de l'image)
   const paletteTrouvee = (etat.resultat?.infos?.palette?.couleurs || []).filter((c) => "reference" in c || c.part > 0)
     .map((c) => c.hex);
-  const reglages = type.reglages.map((r) => griserSiRemplace(noeud, type, r, controleReglage(r, valeurReglage(noeud, r),
+  const reglages = type.reglages.map((r) => griserSiRemplace(ed.toile, noeud, type, r, controleReglage(r, valeurReglage(noeud, r),
     (valeur) => ed.changerReglage(id, r.cle, valeur), {
       paletteTrouvee,
       pipette: { source: imageEntree(ed, id, type), ouvrir: (palette) => pipette({ source: imageEntree(ed, id, type), palette }) },
@@ -162,13 +162,22 @@ function panneauNoeud(ed, id) {
 }
 
 // Réglage remplacé par une entrée branchée (la taille du G-code par le nœud
-// Taille du dessin) : grisé, avec l'entrée qui le donne.
-function griserSiRemplace(noeud, type, r, element) {
-  if (!r.remplace_par || !(noeud.entrees?.[r.remplace_par] || []).length) return element;
+// Taille du dessin) : grisé, avec l'entrée qui le donne. « entrée:réglage » :
+// seulement si ce réglage (booléen) du nœud branché est vrai (la lumière d'une
+// Vue 3D, quand elle la partage).
+function griserSiRemplace(toile, noeud, type, r, element) {
+  const [entree, condition] = (r.remplace_par || "").split(":");
+  const lien = (noeud.entrees?.[entree] || [])[0];
+  if (!entree || !lien) return element;
+  if (condition) {
+    const source = toile.noeuds[lien.noeud];
+    const defaut = typeNoeud(source?.type)?.reglages.find((x) => x.cle === condition)?.defaut;
+    if (!(source?.reglages?.[condition] ?? defaut)) return element;
+  }
   element.classList.add("remplace");
   element.querySelectorAll("input, select, textarea, button").forEach((c) => { c.disabled = true; });
-  const port = type.entrees.find((p) => p.nom === r.remplace_par);
-  element.append(el("small", { class: "discret" }, `donné par l'entrée « ${port?.libelle || r.remplace_par} »`));
+  const port = type.entrees.find((p) => p.nom === entree);
+  element.append(el("small", { class: "discret" }, `donné par l'entrée « ${port?.libelle || entree} »`));
   return element;
 }
 
@@ -250,11 +259,17 @@ function choixImage(valeur, changer, fixe = false) {
   return conteneur;
 }
 
-// Nœuds 3D en traits et Image d'un objet 3D : la fenêtre « Orienter… », une fois l'objet reçu calculé
+// Nœuds 3D en traits, Image d'un objet 3D et Vue 3D : la fenêtre « Orienter… »,
+// une fois l'objet reçu calculé (pour une Vue 3D : celui d'un nœud qu'elle alimente)
 function blocOrienter(ed, id) {
-  const recu = apercuRecu(ed, id);
+  const recu = apercuRecu(ed, noeudApercu(ed.toile, id));
+  const vue = cibleVue(ed.toile, id);
   return el("div", { class: "champ-peinture" },
-    el("span", {}, "Vue : tourne l'objet au doigt ou à la souris."),
+    el("span", {}, vue !== id ? `Vue donnée par le nœud « ${ed.toile.noeuds[vue].titre || "Vue 3D"} » (${vue}) : `
+      + "« Orienter… » la change pour tous ses nœuds."
+      : ed.toile.noeuds[id].type === "vue3d" ? `Vue partagée par ${pluriel(noeudsDeLaVue(ed.toile, id).length, "nœud")} : `
+        + "tourne l'objet au doigt ou à la souris."
+      : "Vue : tourne l'objet au doigt ou à la souris."),
     recu.url ? (recu.perime ? el("small", { class: "discret" }, "L'objet a changé : la fenêtre montrera l'ancien.") : null)
       : el("small", { class: "discret" }, recu.message),
     el("div", { class: "actions" },
@@ -263,7 +278,8 @@ function blocOrienter(ed, id) {
 }
 
 // Nœuds dont la vue se règle dans « Orienter… »
-const TYPES_VUE_3D = ["traits3d", "image3d"];
+const TYPES_VUE_3D = ["traits3d", "image3d", "vue3d"];
+const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
 
 function choixObjet(valeur, changer, fixe = false, ed = null) {
   const conteneur = el("div", { class: "choix-image" });
@@ -396,6 +412,10 @@ export function resultatsNoeud(ed, id) {
     section.append(el("h4", {}, `${sortie.libelle} `, el("span", { class: "discret" }, `(${calques.length})`)));
     if (sortie.type === "taille") {
       section.append(el("p", {}, texteTaille(calques[0]?.meta)));
+      continue;
+    }
+    if (sortie.type === "vue") {
+      section.append(el("p", {}, texteVue(calques[0]?.meta) || "—"));
       continue;
     }
     if (sortie.type === "objet3d") {

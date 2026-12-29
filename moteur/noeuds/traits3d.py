@@ -365,7 +365,7 @@ def dessiner(chemin_objet, dossier, r, taille=None):
     paires = table["sommets"][choisies]
     debuts, fins, faces = pixels[paires[:, 0]], pixels[paires[:, 1]], table["faces"][choisies]
     if r["style"] == "tranches":
-        axes = {"x": (1,), "y": (0,), "xy": (1, 0), "z": (2,)}[r["direction"]]
+        axes = {"x": (1,), "y": (0,), "xy": (1, 0), "z": (2,), "xyz": (1, 0, 2)}[r["direction"]]
         for axe in axes:
             segments, t = tranches(points, triangles, axe, int(r["tranches"]))
             if len(segments):

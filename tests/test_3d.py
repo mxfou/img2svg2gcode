@@ -360,6 +360,21 @@ def test_tranches_et_polylignes():
     assert len(niveaux) == 5 and np.allclose(np.diff(niveaux), niveaux[1] - niveaux[0])
 
 
+def test_tranches_dans_les_trois_directions(tmp_path):
+    chemin = tmp_path / "objet.npz"
+    maillage.ecrire(chemin, SOMMETS, TRIANGLES)
+    reglages = {r.cle: r.defaut for r in registre.type_noeud("traits3d").reglages}
+    reglages.update(style="tranches", tranches=6, contours=False, caches=False)
+    segments = {}
+    for direction in ("x", "y", "z", "xyz"):
+        dossier = tmp_path / direction
+        dossier.mkdir()
+        resume = traits3d.dessiner(str(chemin), str(dossier), {**reglages, "direction": direction})
+        segments[direction] = resume["sorties"]["traits"]["segments"]
+    assert segments["x"] == segments["y"] == segments["z"] > 0
+    assert segments["xyz"] == segments["x"] + segments["y"] + segments["z"]
+
+
 def test_relief_vu_de_dessus_sans_rien_de_cache():
     y, x = np.mgrid[:40, :60]
     hauteurs = np.exp(-(((x - 30) / 12) ** 2 + ((y - 20) / 9) ** 2))

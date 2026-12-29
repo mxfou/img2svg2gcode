@@ -5,6 +5,7 @@
 import { el, notifier, dialogue, pastille } from "./outils.js";
 import { api, envoyerFichier, envoyerFichiers, urlVignette, urlApercuObjet } from "./api.js";
 import { tousLesTypes, modeles } from "./catalogue.js";
+import { estImage, fichiersColles, versUnChamp, envoyerImageCollee, zoneCollage } from "./coller.js";
 
 const ORDRE_CATEGORIES = ["Entrées", "Séparation", "Calques", "Tracé", "3D", "Venice", "G'MIC"];
 const FICHIERS_3D = ".stl,.obj,.glb,.gltf,.zip,.mtl,.bin,image/*";
@@ -262,10 +263,22 @@ export function choisirImage() {
   const dessiner = async () => {
     contenu.replaceChildren(await grilleBibliotheque({ choisir: (fiche) => fond.fermer(fiche.id) }));
   };
+  // Ctrl+V dans la fenêtre : l'image collée rejoint la bibliothèque et est choisie
+  const coller = async (e) => {
+    if (versUnChamp(e)) return;
+    const image = fichiersColles(e).find(estImage);
+    if (!image) return;
+    e.preventDefault();
+    const fiche = await envoyerImageCollee(image, (etat) => { if (etat) notifier(`Image collée : ${etat}`); });
+    if (fiche) fond.fermer(fiche.id);
+  };
   fond = fenetre("bibliotheque", "Choisir une image",
-    el("div", { class: "barre-fenetre" }, boutonEnvoi((fiche) => fond.fermer(fiche.id))), contenu);
+    el("div", { class: "barre-fenetre" }, boutonEnvoi((fiche) => fond.fermer(fiche.id)),
+      zoneCollage((fiche) => fond.fermer(fiche.id), "📋 ou coller une image : Ctrl+V (au doigt : appui long ici, « Coller »)")),
+    contenu);
   dessiner().catch((e) => notifier(e.message, true));
-  return ouvrir(fond);
+  document.addEventListener("paste", coller);
+  return ouvrir(fond, () => document.removeEventListener("paste", coller));
 }
 
 // --- visionneuse ------------------------------------------------------------------

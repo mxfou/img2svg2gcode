@@ -12,6 +12,7 @@ import { Plan, cleLien } from "./plan.js";
 import { choisirType, choisirModele, demanderNomModele } from "./fenetres.js";
 import { contenuInspecteur, resultatsNoeud, badgeEtatNoeud } from "./inspecteur.js";
 import { confirmerPaiement, ligneCompteVenice, oublierCompte } from "./venice.js";
+import { estImage, fichiersColles, versUnChamp, envoyerImageCollee } from "./coller.js";
 
 const HISTORIQUE_MAX = 100;
 const CLE_PRESSE_PAPIERS = "img2svg2gcode.presse_papiers";
@@ -82,6 +83,7 @@ export class Editeur {
       ouvrir: (cle) => { this.plan.selectionner([cle]); this.ouvrirPanneau(true); },
     });
     document.addEventListener("keydown", (e) => this.clavier(e));
+    document.addEventListener("paste", (e) => this.collerDuPressePapiers(e));
     document.addEventListener("pointerdown", (e) => {
       if (!this.menu.hidden && !this.menu.contains(e.target)) this.menu.hidden = true;
     }, true);
@@ -465,6 +467,16 @@ export class Editeur {
     return { x: centre.x - 100, y: centre.y - 40 };
   }
 
+  // Près du centre de la vue, à droite des nœuds qui y sont déjà (un nœud
+  // Image et sa vignette : environ 210 × 230)
+  placeLibre() {
+    const p = this.positionLibre();
+    const occupee = () => Object.values(this.toile.noeuds).some((n) => Math.abs(n.position[0] - p.x) < 230
+      && Math.abs(n.position[1] - p.y) < 250);
+    for (let k = 0; k < 40 && occupee(); k++) p.x += 240;
+    return p;
+  }
+
   async ajouterNoeud(position = null, connexion = this.plan.connexion) {
     const ident = await choisirType({ connexion });
     if (!ident) return;
@@ -679,6 +691,41 @@ export class Editeur {
     if (this.copier()) this.coller();
   }
 
+  // Ctrl+V (événement « paste ») : une image copiée va dans le nœud Image
+  // sélectionné, ou dans un nouveau nœud Image ; sans image, les nœuds copiés
+  collerDuPressePapiers(e) {
+    if (!this.id || this.racine.hidden || document.querySelector(".fenetre-fond, .dialogue-fond") || versUnChamp(e)) return;
+    clearTimeout(this.collageClavier);
+    this.collageClavier = null;
+    e.preventDefault();
+    const image = fichiersColles(e).find(estImage);
+    if (image) this.collerImage(image);
+    else this.coller();
+  }
+
+  async collerImage(fichier) {
+    const toile = this.id;
+    const fiche = await envoyerImageCollee(fichier, (etat) => { if (etat) notifier(`Image collée : ${etat}`); });
+    if (!fiche || this.id !== toile) return;
+    const noeuds = [...this.plan.selection].filter((c) => c.startsWith("noeud:")).map((c) => separer(c)[1]);
+    const choisi = noeuds.length === 1 && this.toile.noeuds[noeuds[0]]?.type === "image" ? noeuds[0] : null;
+    if (choisi && !this.estNoeudDeDepart(choisi)) {
+      this.changerReglage(choisi, "image", fiche.id);
+      this.selectionChangee();
+      notifier(`Image collée dans « ${this.toile.noeuds[choisi].titre || choisi} »`);
+      return;
+    }
+    const position = this.placeLibre();
+    const id = this.nouvelIdentifiant("image", this.toile.noeuds);
+    this.modifier((t) => {
+      t.noeuds[id] = { type: "image", position: [Math.round(position.x), Math.round(position.y)],
+                       reglages: { image: fiche.id }, entrees: {} };
+    });
+    this.plan.selectionner([`noeud:${id}`]);
+    notifier(choisi ? "L'image de départ de la toile ne change pas : l'image collée est dans un nouveau nœud Image"
+      : `Image collée dans un nouveau nœud Image (${id})`);
+  }
+
   ajouterNote(position = null) {
     position = position || this.positionLibre();
     const id = this.nouvelIdentifiant("note", this.toile.notes || {});
@@ -849,7 +896,14 @@ export class Editeur {
     else if (ctrl && touche === "z" && !e.shiftKey) this.annuler();
     else if (ctrl && (touche === "y" || (touche === "z" && e.shiftKey))) this.retablir();
     else if (ctrl && touche === "c") this.copier();
-    else if (ctrl && touche === "v") this.coller();
+    else if (ctrl && touche === "v") {
+      // le collage se fait sur l'événement « paste » qui suit (il porte aussi les
+      // images copiées) : pas de preventDefault, qui l'empêcherait. Un navigateur
+      // qui ne l'envoie pas hors d'un champ colle quand même les nœuds copiés.
+      clearTimeout(this.collageClavier);
+      this.collageClavier = setTimeout(() => { this.collageClavier = null; this.coller(); }, 0);
+      return;
+    }
     else if (ctrl && touche === "d") this.dupliquer();
     else if (ctrl && touche === "a") this.plan.selectionner(Object.keys(this.toile.noeuds).map((id) => `noeud:${id}`));
     else if (e.key === "Escape") { this.menu.hidden = true; this.plan.annulerConnexion(); this.plan.selectionner([]); }

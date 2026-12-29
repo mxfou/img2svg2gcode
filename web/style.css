@@ -324,6 +324,14 @@ text.lien-rang { font-size: 11px; fill: var(--discret); font-weight: 700; }
 .controle.point input { width: 5rem; }
 .choix-image { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
 .choix-image img { width: 72px; height: 54px; object-fit: contain; background: var(--piste); border-radius: 6px; }
+/* zone où coller une image (Ctrl+V, ou appui long puis « Coller ») : rien ne s'y écrit */
+.zone-collage {
+  flex-basis: 100%; padding: 0.45rem 0.6rem; border: 1px dashed var(--bordure); border-radius: 8px;
+  color: var(--discret); font-size: 0.85rem; cursor: text; caret-color: transparent;
+}
+.zone-collage::before { content: attr(data-texte); }
+.zone-collage:focus { border-color: var(--accent); outline: none; color: inherit; }
+.barre-fenetre .zone-collage { margin-top: 0.5rem; }
 .palette { display: flex; flex-direction: column; gap: 0.35rem; }
 .palette-couleurs, .boutons-palette { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .couleur-palette { display: inline-flex; align-items: center; gap: 0.15rem; }

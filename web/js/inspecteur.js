@@ -7,6 +7,7 @@ import { api, envoyerTextures, urlFichier, urlMiniature, urlVignette, urlApercuO
 import { typeNoeud, valeurReglage, libelleTypeDonnees, sortiesDuNoeud } from "./catalogue.js";
 import { controleReglage } from "./formulaires.js";
 import { choisirImage, choisirObjet3d, mesPalettes, ouvrirVisionneuse, pastillesStylos, pipette } from "./fenetres.js";
+import { zoneCollage } from "./coller.js";
 import { formulaireVenice, dollars, ligneCompteVenice } from "./venice.js";
 import { calquesRecus, ouvrirRetouche, resumeRetouche } from "./retouche.js";
 import { ouvrirColorisation, ouvrirDetourage, resumeMarques, resumeTaches } from "./marques.js";
@@ -247,14 +248,19 @@ export function badgeEtatNoeud(etat, id) {
     etat?.garde ? "entrées modifiées" : LIBELLES_ETAT[code]);
 }
 
+// L'image d'un nœud Image : choisie dans la bibliothèque, ou collée du
+// presse-papiers (aussi Ctrl+V sur la toile, le nœud sélectionné)
 function choixImage(valeur, changer, fixe = false) {
   const conteneur = el("div", { class: "choix-image" });
+  const prendre = (ident) => { changer(ident); dessiner(ident); };
+  const collage = fixe ? null : zoneCollage((fiche) => prendre(fiche.id));
   const dessiner = (ident) => conteneur.replaceChildren(...[
     ident ? el("img", { src: urlVignette(ident), alt: "image choisie" }) : el("span", { class: "discret" }, "aucune image"),
     fixe ? null : el("button", { onclick: async () => {
       const choisie = await choisirImage();
-      if (choisie) { changer(choisie); dessiner(choisie); }
-    } }, ident ? "Changer d'image…" : "Choisir une image…")].filter(Boolean));
+      if (choisie) prendre(choisie);
+    } }, ident ? "Changer d'image…" : "Choisir une image…"),
+    collage].filter(Boolean));
   dessiner(valeur);
   return conteneur;
 }

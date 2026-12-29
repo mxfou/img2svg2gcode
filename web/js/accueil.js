@@ -8,6 +8,7 @@ import { api } from "./api.js";
 import { envoyerEtSignaler, grilleBibliotheque, grilleObjets3d } from "./fenetres.js";
 import { creditEnBref, chargerVenice } from "./venice.js";
 import { creerImageVenice } from "./generation.js";
+import { fichiersColles, versUnChamp } from "./coller.js";
 
 // Toile de l'image (créée au besoin, avec son seul nœud Image), puis ouverte
 export async function ouvrirToileImage(image) {
@@ -30,11 +31,23 @@ async function ouvrirToile(adresse) {
 
 const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
 
+// Ctrl+V sur l'accueil : comme un fichier déposé (une image copiée ouvre sa toile)
+let envoyerColles = null;
+document.addEventListener("paste", (e) => {
+  const accueil = document.querySelector("#vue-accueil");
+  if (!envoyerColles || !accueil || accueil.hidden || document.querySelector(".fenetre-fond, .dialogue-fond")
+      || versUnChamp(e)) return;
+  const fichiers = fichiersColles(e);
+  if (!fichiers.length) return;
+  e.preventDefault();
+  envoyerColles(fichiers);
+});
+
 export async function afficherAccueil(racine) {
   const champ = el("input", { type: "file", accept: "image/*,.stl,.obj,.glb,.gltf,.zip,.mtl,.bin", hidden: true,
                               multiple: true });
   const zone = el("div", { class: "zone-envoi", tabindex: "0", role: "button" },
-    el("strong", {}, "Glisse une image ou un fichier 3D ici"),
+    el("strong", {}, "Glisse une image ou un fichier 3D ici, ou colle une image (Ctrl+V)"),
     el("span", {}, "ou clique pour en choisir un (JPG, PNG… ou STL, OBJ, GLB ; un OBJ avec son .mtl et ses textures, "
       + "ensemble ou dans un .zip) : il rejoint la bibliothèque et sa toile s'ouvre"),
     champ);
@@ -44,6 +57,7 @@ export async function afficherAccueil(racine) {
                                    : "Cette image est déjà dans la bibliothèque : voici sa toile.");
     (objet ? ouvrirToileObjet : ouvrirToileImage)(fiche.id);
   });
+  envoyerColles = envoyer;
   zone.addEventListener("click", (e) => { if (e.target !== champ) champ.click(); });
   zone.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); champ.click(); } });
   champ.addEventListener("change", () => { if (champ.files.length) envoyer(champ.files); champ.value = ""; });

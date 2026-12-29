@@ -147,7 +147,14 @@ La texture est lue au point qui tombe sous chaque pixel, la perspective prise en
 
 ### La bibliothèque d'images
 
-Toutes les toiles partagent une bibliothèque : on y envoie des images (glisser-déposer ou sélection), et les images produites par Venice y entrent d'elles-mêmes. Une image qui sert dans une autre toile (référence d'un nœud Venice, par exemple) ne peut pas être supprimée.
+Toutes les toiles partagent une bibliothèque : on y envoie des images (glisser-déposer, sélection ou collage), et les images produites par Venice y entrent d'elles-mêmes. Une image qui sert dans une autre toile (référence d'un nœud Venice, par exemple) ne peut pas être supprimée.
+
+**Coller une image** (Ctrl+V) : une capture d'écran, une image copiée d'une page ou d'un logiciel, ou un fichier copié.
+- Sur l'accueil, elle ouvre sa toile, comme un fichier déposé.
+- Sur une toile, elle va dans le nœud Image sélectionné, sinon dans un nouveau nœud Image (l'image de départ de la toile ne change pas). Sans image dans le presse-papiers, Ctrl+V colle les nœuds copiés, comme avant.
+- Dans les réglages d'un nœud Image et dans la fenêtre « Choisir une image », une zone de collage sert au doigt : appui long, puis « Coller ».
+
+Une image copiée sans nom (« image.png ») prend un nom daté : « image collée le 29 déc. 2026 à 15:32 ». La page, servie en HTTP simple, ne peut pas lire le presse-papiers d'elle-même : seul le geste de coller lui donne l'image.
 
 ---
 

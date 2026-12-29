@@ -1,4 +1,4 @@
-// Fenêtre « Orienter… » du nœud 3D en traits : le fil de fer de l'objet reçu
+// Fenêtre « Orienter… » des nœuds 3D en traits et Image d'un objet 3D : le fil de fer de l'objet reçu
 // (apercu3d.bin, écrit par Objet 3D ou Relief 3D), qu'on fait tourner au doigt
 // ou à la souris ; « Appliquer » écrit la vue dans les réglages du nœud.
 //
@@ -13,9 +13,11 @@
 
 import { el, notifier } from "./outils.js";
 import { urlFichier } from "./api.js";
+import { typeNoeud } from "./catalogue.js";
 import { fenetre, ouvrir } from "./fenetres.js";
 
 const DEGRE = Math.PI / 180;
+const TYPES_VUE = ["traits3d", "image3d"];  // nœuds qui ont une vue (et reçoivent un objet)
 const VUES = [
   ["Trois quarts", { azimut: 30, elevation: 25, roulis: 0 }],
   ["Face", { azimut: 0, elevation: 0, roulis: 0 }],
@@ -87,6 +89,14 @@ export function lireApercu(tampon) {
   const valeurs = new Float32Array(n * 6);
   for (let i = 0; i < n * 6; i++) valeurs[i] = vue.getFloat32(8 + 4 * i, true);
   return valeurs;
+}
+
+// Les autres nœuds avec une vue qui reçoivent le même objet que `id` : [[id, nœud]]
+export function memesObjets(toile, id) {
+  const lien = toile.noeuds[id]?.entrees?.objet?.[0];
+  if (!lien) return [];
+  return Object.entries(toile.noeuds).filter(([autre, n]) => autre !== id && TYPES_VUE.includes(n.type)
+    && n.entrees?.objet?.[0]?.noeud === lien.noeud && n.entrees?.objet?.[0]?.port === lien.port);
 }
 
 // L'objet reçu par le nœud `id` : adresse de son aperçu (null s'il manque),
@@ -221,12 +231,23 @@ export async function ouvrirOrienter(ed, id) {
     dessiner();
   }, { passive: false });
 
+  // la même vue pour les autres nœuds du même objet : l'image tombe sous les traits
+  const freres = memesObjets(ed.toile, id).map(([autre, n]) => {
+    const caseFrere = el("input", { type: "checkbox" });
+    return { id: autre, caseFrere, libelle: el("label", { class: "orienter-droit" }, caseFrere,
+      `même vue pour « ${n.titre || typeNoeud(n.type)?.titre || n.type} » (${autre})`) };
+  });
   const appliquer = () => {
-    ed.changerReglages(id, { azimut: angle(vue.azimut), elevation: borne(Math.round(vue.elevation * 10) / 10, -90, 90),
-                             roulis: angle(vue.roulis), perspective: vue.perspective });
+    const valeurs = { azimut: angle(vue.azimut), elevation: borne(Math.round(vue.elevation * 10) / 10, -90, 90),
+                      roulis: angle(vue.roulis), perspective: vue.perspective };
+    const cibles = [id, ...freres.filter((f) => f.caseFrere.checked).map((f) => f.id)];
+    ed.modifier((toile) => {
+      for (const cible of cibles) toile.noeuds[cible].reglages = { ...toile.noeuds[cible].reglages, ...valeurs };
+    }, { redessiner: false });
     ed.selectionChangee?.();  // l'inspecteur montre les nouveaux angles
     fond.fermer(true);
-    notifier("Vue appliquée : calcule le nœud pour voir le dessin (Ctrl+Z l'annule).");
+    notifier(`Vue appliquée${cibles.length > 1 ? ` à ${cibles.length} nœuds` : ""} : calcule pour voir le résultat `
+      + "(Ctrl+Z l'annule).");
   };
   const fond = fenetre("orienter", "Orienter l'objet",
     el("p", { class: "discret orienter-aide" }, "Glisse pour faire rouler l'objet dans tous les sens (Maj : dix fois plus "
@@ -242,6 +263,7 @@ export async function ouvrirOrienter(ed, id) {
       el("label", { class: "orienter-droit", title: "glisser le tourne de côté et l'incline seulement, sans le pencher" },
         droit, "garder l'objet droit"),
       el("label", { class: "orienter-champ" }, libelleChamp, champ)),
+    freres.length ? el("div", { class: "orienter-freres" }, freres.map((f) => f.libelle)) : null,
     el("div", { class: "orienter-pied" }, valeurs,
       el("span", { class: "actions" },
         el("button", { onclick: () => fond.fermer(false) }, "Annuler"),

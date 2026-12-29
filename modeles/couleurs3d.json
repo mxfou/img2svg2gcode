@@ -1,0 +1,203 @@
+{
+ "titre": "Couleurs et traits 3D",
+ "description": "L'image de l'objet (sa texture ou ses couleurs, éclairée) découpée en aplats, un par stylo, et par-dessus ses arêtes et contours au trait, traits cachés retirés : deux G-code de la même taille qui tombent l'un sur l'autre. Garder la même vue pour les deux nœuds (« Orienter… » le propose).",
+ "noeuds": {
+  "taille": {
+   "type": "taille_dessin",
+   "position": [
+    260,
+    -260
+   ]
+  },
+  "image": {
+   "type": "image3d",
+   "position": [
+    260,
+    0
+   ]
+  },
+  "separation": {
+   "type": "separation_couleurs",
+   "position": [
+    520,
+    0
+   ],
+   "entrees": {
+    "image": [
+     {
+      "noeud": "image",
+      "port": "image"
+     }
+    ]
+   }
+  },
+  "normalisation": {
+   "type": "normalisation_couleurs",
+   "position": [
+    780,
+    0
+   ],
+   "entrees": {
+    "couleurs": [
+     {
+      "noeud": "separation",
+      "port": "couleurs"
+     }
+    ],
+    "luminosite": [
+     {
+      "noeud": "separation",
+      "port": "luminosite"
+     }
+    ]
+   }
+  },
+  "gravure": {
+   "type": "gmic:fx_engrave",
+   "position": [
+    1040,
+    0
+   ],
+   "reglages": {
+    "radius": 0.48,
+    "density": 50.0,
+    "coherence": 18.0,
+    "threshold": 40.0,
+    "minimal_area": 5,
+    "flat_regions_removal": 0.1
+   },
+   "entrees": {
+    "images": [
+     {
+      "noeud": "normalisation",
+      "port": "couleurs"
+     }
+    ]
+   }
+  },
+  "tramage": {
+   "type": "gmic:fx_ditheredbw",
+   "position": [
+    1300,
+    0
+   ],
+   "reglages": {
+    "brightness": -7.8,
+    "contrast": 100.0,
+    "gamma": -9.4
+   },
+   "entrees": {
+    "images": [
+     {
+      "noeud": "gravure",
+      "port": "images"
+     }
+    ]
+   }
+  },
+  "vectorisation": {
+   "type": "autotrace",
+   "position": [
+    1560,
+    0
+   ],
+   "entrees": {
+    "images": [
+     {
+      "noeud": "tramage",
+      "port": "images"
+     }
+    ]
+   }
+  },
+  "gcode": {
+   "type": "gcode",
+   "position": [
+    1820,
+    0
+   ],
+   "reglages": {
+    "nettoyage": 1.0
+   },
+   "entrees": {
+    "traces": [
+     {
+      "noeud": "vectorisation",
+      "port": "traces"
+     }
+    ],
+    "taille": [
+     {
+      "noeud": "taille",
+      "port": "taille"
+     }
+    ]
+   }
+  },
+  "rendu": {
+   "type": "rendu",
+   "position": [
+    2080,
+    0
+   ],
+   "entrees": {
+    "gcode": [
+     {
+      "noeud": "gcode",
+      "port": "gcode"
+     },
+     {
+      "noeud": "gcode_traits",
+      "port": "gcode"
+     }
+    ]
+   }
+  },
+  "traits": {
+   "type": "traits3d",
+   "position": [
+    260,
+    260
+   ],
+   "entrees": {
+    "taille": [
+     {
+      "noeud": "taille",
+      "port": "taille"
+     }
+    ]
+   }
+  },
+  "gcode_traits": {
+   "type": "gcode",
+   "position": [
+    1820,
+    260
+   ],
+   "entrees": {
+    "traces": [
+     {
+      "noeud": "traits",
+      "port": "traces"
+     }
+    ],
+    "taille": [
+     {
+      "noeud": "taille",
+      "port": "taille"
+     }
+    ]
+   }
+  }
+ },
+ "entree": [
+  {
+   "noeud": "image",
+   "port": "objet"
+  },
+  {
+   "noeud": "traits",
+   "port": "objet"
+  }
+ ]
+}

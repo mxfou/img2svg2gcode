@@ -319,7 +319,7 @@ text.lien-rang { font-size: 11px; fill: var(--discret); font-weight: 700; }
 .controle input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); }
 .controle input[type="number"] { width: 6rem; }
 .controle.point input { width: 5rem; }
-.choix-image { display: flex; align-items: center; gap: 0.6rem; }
+.choix-image { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
 .choix-image img { width: 72px; height: 54px; object-fit: contain; background: var(--piste); border-radius: 6px; }
 .palette { display: flex; flex-direction: column; gap: 0.35rem; }
 .palette-couleurs, .boutons-palette { display: flex; flex-wrap: wrap; gap: 0.35rem; }
@@ -548,5 +548,8 @@ input[type="color"] { width: 2.4rem; height: 2rem; padding: 0.1rem; border-radiu
   justify-content: space-between; margin-top: 0.6rem; }
 .orienter-pied { margin-bottom: 1rem; }
 .orienter-champ, .orienter-droit { display: flex; align-items: center; gap: 0.5rem; }
+.orienter-freres { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin-top: 0.5rem; }
+.textures-objet { flex-basis: 100%; }
+.textures-objet p { margin: 0.3rem 0; }
 .orienter-aide { margin-top: 0.5rem; }
 

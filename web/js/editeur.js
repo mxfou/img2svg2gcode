@@ -356,6 +356,14 @@ export class Editeur {
     }
   }
 
+  // États des nœuds relus (un objet 3D a changé de textures…), sans toucher à la toile
+  async rafraichirEtats() {
+    const donnees = await api(`/api/toiles/${this.id}`);
+    this.etats = donnees.etats;
+    this.rendreEtats();
+    this.selectionChangee();
+  }
+
   async recharger(message = null) {
     const selection = [...this.plan.selection];
     this.charger(await api(`/api/toiles/${this.id}`));

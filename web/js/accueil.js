@@ -31,12 +31,14 @@ async function ouvrirToile(adresse) {
 const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
 
 export async function afficherAccueil(racine) {
-  const champ = el("input", { type: "file", accept: "image/*,.stl,.obj", hidden: true });
+  const champ = el("input", { type: "file", accept: "image/*,.stl,.obj,.glb,.gltf,.zip,.mtl,.bin", hidden: true,
+                              multiple: true });
   const zone = el("div", { class: "zone-envoi", tabindex: "0", role: "button" },
     el("strong", {}, "Glisse une image ou un fichier 3D ici"),
-    el("span", {}, "ou clique pour en choisir un (JPG, PNG… ou STL, OBJ) : il rejoint la bibliothèque et sa toile s'ouvre"),
+    el("span", {}, "ou clique pour en choisir un (JPG, PNG… ou STL, OBJ, GLB ; un OBJ avec son .mtl et ses textures, "
+      + "ensemble ou dans un .zip) : il rejoint la bibliothèque et sa toile s'ouvre"),
     champ);
-  const envoyer = (fichier) => envoyerEtSignaler(fichier, zone.querySelector("strong"), (fiche) => {
+  const envoyer = (fichiers) => envoyerEtSignaler([...fichiers], zone.querySelector("strong"), (fiche) => {
     const objet = fiche.genre === "objet3d";
     if (fiche.deja) notifier(objet ? "Cet objet 3D est déjà là : voici sa toile."
                                    : "Cette image est déjà dans la bibliothèque : voici sa toile.");
@@ -44,13 +46,13 @@ export async function afficherAccueil(racine) {
   });
   zone.addEventListener("click", (e) => { if (e.target !== champ) champ.click(); });
   zone.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); champ.click(); } });
-  champ.addEventListener("change", () => { if (champ.files[0]) envoyer(champ.files[0]); champ.value = ""; });
+  champ.addEventListener("change", () => { if (champ.files.length) envoyer(champ.files); champ.value = ""; });
   zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("survol"); });
   zone.addEventListener("dragleave", () => zone.classList.remove("survol"));
   zone.addEventListener("drop", (e) => {
     e.preventDefault();
     zone.classList.remove("survol");
-    if (e.dataTransfer.files[0]) envoyer(e.dataTransfer.files[0]);
+    if (e.dataTransfer.files.length) envoyer(e.dataTransfer.files);
   });
   const boutonVenice = el("button", { hidden: true, onclick: async () => {
     const image = await creerImageVenice();

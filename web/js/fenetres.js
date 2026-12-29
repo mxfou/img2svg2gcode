@@ -3,11 +3,11 @@
 // d'un modèle.
 
 import { el, notifier, dialogue, pastille } from "./outils.js";
-import { api, envoyerFichier, urlVignette, urlApercuObjet } from "./api.js";
+import { api, envoyerFichier, envoyerFichiers, urlVignette, urlApercuObjet } from "./api.js";
 import { tousLesTypes, modeles } from "./catalogue.js";
 
 const ORDRE_CATEGORIES = ["Entrées", "Séparation", "Calques", "Tracé", "3D", "Venice", "G'MIC"];
-const FICHIERS_3D = ".stl,.obj";
+const FICHIERS_3D = ".stl,.obj,.glb,.gltf,.zip,.mtl,.bin,image/*";
 
 const normaliser = (texte) => texte.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 
@@ -107,6 +107,12 @@ const DESSINS = {
     <g fill="none" stroke="#2a2a2a" stroke-width="1.6" stroke-linejoin="round">
     <path d="M30 22l18-9 18 9v22l-18 9-18-9z"/><path d="M30 22l18 9 18-9M48 31v22"/></g>
     <path d="M30 22l18-9 18 9" fill="none" stroke="#9e9e9e" stroke-width="1" stroke-dasharray="2 2" transform="translate(0 22)"/></svg>`,
+  couleurs3d: `<svg viewBox="0 0 96 64" aria-hidden="true">
+    <rect class="papier" x="0.5" y="0.5" width="95" height="63" rx="6"/>
+    <path d="M30 22l18-9 18 9-18 9z" fill="#f5a623"/><path d="M30 22l18 9v22l-18-9z" fill="#3f9a5a"/>
+    <path d="M48 31l18-9v22l-18 9z" fill="#7cc0ea"/>
+    <g fill="none" stroke="#2a2a2a" stroke-width="1.6" stroke-linejoin="round">
+    <path d="M30 22l18-9 18 9v22l-18 9-18-9z"/><path d="M30 22l18 9 18-9M48 31v22"/></g></svg>`,
   relief: `<svg viewBox="0 0 96 64" aria-hidden="true">
     <rect class="papier" x="0.5" y="0.5" width="95" height="63" rx="6"/>
     <g fill="#fff" stroke="#2a2a2a" stroke-width="1.3">
@@ -174,21 +180,33 @@ export function choisirModele({ point = null, types = null } = {}) {
 }
 
 // --- bibliothèque ----------------------------------------------------------------
-export function boutonEnvoi(apresEnvoi, libelle = "Envoyer une image", accept = "image/*") {
-  const champ = el("input", { type: "file", accept, hidden: true });
+export function boutonEnvoi(apresEnvoi, libelle = "Envoyer une image", accept = "image/*", plusieurs = false) {
+  const champ = el("input", { type: "file", accept, hidden: true, multiple: plusieurs });
   const bouton = el("button", { onclick: () => champ.click() }, libelle);
   champ.addEventListener("change", async () => {
-    const fichier = champ.files[0];
+    const fichiers = [...champ.files];
     champ.value = "";
-    if (fichier) await envoyerEtSignaler(fichier, bouton, apresEnvoi);
+    if (fichiers.length) await envoyerEtSignaler(plusieurs ? fichiers : fichiers[0], bouton, apresEnvoi);
   });
   return el("span", {}, bouton, champ);
 }
 
-export async function envoyerEtSignaler(fichier, bouton, apresEnvoi) {
+// Textures qui manquent encore à un objet 3D (nommées par son .mtl ou son glTF)
+export function signalerTexturesManquantes(fiche) {
+  const manquants = fiche?.textures?.manquants || [];
+  if (manquants.length) {
+    notifier(`Textures manquantes : ${manquants.join(", ")}. Ajoute-les dans le nœud Objet 3D (« Ajouter la texture… »).`);
+  }
+}
+
+// Envoie un fichier, ou plusieurs (un objet 3D et ses textures)
+export async function envoyerEtSignaler(fichiers, bouton, apresEnvoi) {
   const libelle = bouton?.textContent;
   try {
-    const fiche = await envoyerFichier(fichier, (p) => { if (bouton) bouton.textContent = `envoi… ${Math.round(p * 100)} %`; });
+    const progression = (p) => { if (bouton) bouton.textContent = `envoi… ${Math.round(p * 100)} %`; };
+    const fiche = Array.isArray(fichiers) ? await envoyerFichiers(fichiers, progression)
+      : await envoyerFichier(fichiers, progression);
+    if (fiche.genre === "objet3d") signalerTexturesManquantes(fiche);
     apresEnvoi(fiche);
   } catch (e) {
     notifier(e.message, true);
@@ -212,7 +230,7 @@ export async function grilleBibliotheque({ choisir = null, supprimer = false, sa
 
 // Objets 3D : leur aperçu au trait, leur nom, leur nombre de triangles
 export async function grilleObjets3d({ choisir = null, supprimer = false, sauf = new Set(),
-                                      vide = "Aucun objet 3D : envoie un fichier STL ou OBJ." } = {}) {
+                                      vide = "Aucun objet 3D : envoie un fichier STL, OBJ ou GLB." } = {}) {
   const objets = (await api("/api/objets3d")).objets.filter((f) => !sauf.has(f.id));
   if (!objets.length) return el("p", { class: "vide" }, vide);
   return el("div", { class: "grille-images" }, objets.map((fiche) => el("figure", {},
@@ -220,7 +238,8 @@ export async function grilleObjets3d({ choisir = null, supprimer = false, sauf =
                                      title: fiche.nom || fiche.id },
       el("img", { src: urlApercuObjet(fiche.id), alt: fiche.nom || "", loading: "lazy" })),
     el("figcaption", {}, el("span", { class: "nom" }, fiche.nom || fiche.id),
-      el("span", { class: "discret" }, `${fiche.triangles.toLocaleString("fr-FR")} triangles`),
+      el("span", { class: "discret" }, `${fiche.triangles.toLocaleString("fr-FR")} triangles`
+        + (fiche.textures?.utilisees?.length ? " · texturé" : "")),
       supprimer ? el("button", { class: "petit danger", onclick: () => supprimer(fiche) }, "Supprimer") : null))));
 }
 
@@ -231,8 +250,8 @@ export function choisirObjet3d() {
     contenu.replaceChildren(await grilleObjets3d({ choisir: (fiche) => fond.fermer(fiche.id) }));
   };
   fond = fenetre("bibliotheque", "Choisir un objet 3D",
-    el("div", { class: "barre-fenetre" }, boutonEnvoi((fiche) => fond.fermer(fiche.id), "Envoyer un fichier STL ou OBJ",
-      FICHIERS_3D)), contenu);
+    el("div", { class: "barre-fenetre" }, boutonEnvoi((fiche) => fond.fermer(fiche.id),
+      "Envoyer un fichier 3D (STL, OBJ et ses textures, GLB, .zip)", FICHIERS_3D, true)), contenu);
   dessiner().catch((e) => notifier(e.message, true));
   return ouvrir(fond);
 }

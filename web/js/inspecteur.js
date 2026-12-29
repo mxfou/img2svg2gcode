@@ -2,8 +2,8 @@
 // nœud ; texte d'une note ; titre d'un cadre ; flèche ; ou, sans sélection,
 // la toile elle-même (nom, calcul, journal, anciens résultats).
 
-import { el, pastille, texteTaille, notifier } from "./outils.js";
-import { api, urlFichier, urlMiniature, urlVignette, urlApercuObjet } from "./api.js";
+import { el, pastille, texteTaille, notifier, dialogue } from "./outils.js";
+import { api, envoyerTextures, urlFichier, urlMiniature, urlVignette, urlApercuObjet } from "./api.js";
 import { typeNoeud, valeurReglage, libelleTypeDonnees, sortiesDuNoeud } from "./catalogue.js";
 import { controleReglage } from "./formulaires.js";
 import { choisirImage, choisirObjet3d, mesPalettes, ouvrirVisionneuse, pastillesStylos, pipette } from "./fenetres.js";
@@ -132,7 +132,7 @@ function panneauNoeud(ed, id) {
       peinture: PEINTURES[r.type] ? optionsPeinture(ed, id, type, r) : null,
       valeurs: Object.fromEntries(type.reglages.map((x) => [x.cle, valeurReglage(noeud, x)])),
       choixImage: (valeur, changer) => choixImage(valeur, changer, principal),
-      choixObjet: (valeur, changer) => choixObjet(valeur, changer, principal),
+      choixObjet: (valeur, changer) => choixObjet(valeur, changer, principal, ed),
       reinitialiser: () => { ed.changerReglage(id, r.cle, r.defaut); ed.selectionChangee(); },
     })));
   return el("div", { class: "panneau" }, poignee(ed),
@@ -156,7 +156,7 @@ function panneauNoeud(ed, id) {
     el("label", { class: "reglage" }, "titre affiché", titre),
     type.payant ? formulaireVenice(ed, id, type)
       : reglages.length ? el("section", { class: "section reglages" }, el("h3", {}, "Réglages"),
-        noeud.type === "traits3d" ? blocOrienter(ed, id) : null, reglages) : null,
+        TYPES_VUE_3D.includes(noeud.type) ? blocOrienter(ed, id) : null, reglages) : null,
     type.entrees.length ? sectionEntrees(ed, id, type) : null,
     resultatsNoeud(ed, id));
 }
@@ -240,17 +240,17 @@ export function badgeEtatNoeud(etat, id) {
 
 function choixImage(valeur, changer, fixe = false) {
   const conteneur = el("div", { class: "choix-image" });
-  const dessiner = (ident) => conteneur.replaceChildren(
+  const dessiner = (ident) => conteneur.replaceChildren(...[
     ident ? el("img", { src: urlVignette(ident), alt: "image choisie" }) : el("span", { class: "discret" }, "aucune image"),
     fixe ? null : el("button", { onclick: async () => {
       const choisie = await choisirImage();
       if (choisie) { changer(choisie); dessiner(choisie); }
-    } }, ident ? "Changer d'image…" : "Choisir une image…"));
+    } }, ident ? "Changer d'image…" : "Choisir une image…")].filter(Boolean));
   dessiner(valeur);
   return conteneur;
 }
 
-// Nœud 3D en traits : la fenêtre « Orienter… », une fois l'objet reçu calculé
+// Nœuds 3D en traits et Image d'un objet 3D : la fenêtre « Orienter… », une fois l'objet reçu calculé
 function blocOrienter(ed, id) {
   const recu = apercuRecu(ed, id);
   return el("div", { class: "champ-peinture" },
@@ -262,16 +262,67 @@ function blocOrienter(ed, id) {
       recu.manquant ? el("button", { onclick: () => ed.executer(recu.manquant) }, "▶ Calculer les nœuds d'avant") : null));
 }
 
-function choixObjet(valeur, changer, fixe = false) {
+// Nœuds dont la vue se règle dans « Orienter… »
+const TYPES_VUE_3D = ["traits3d", "image3d"];
+
+function choixObjet(valeur, changer, fixe = false, ed = null) {
   const conteneur = el("div", { class: "choix-image" });
-  const dessiner = (ident) => conteneur.replaceChildren(
-    ident ? el("img", { src: urlApercuObjet(ident), alt: "objet 3D choisi" }) : el("span", { class: "discret" }, "aucun objet 3D"),
-    fixe ? null : el("button", { onclick: async () => {
-      const choisi = await choisirObjet3d();
-      if (choisi) { changer(choisi); dessiner(choisi); }
-    } }, ident ? "Changer d'objet 3D…" : "Choisir un objet 3D…"));
+  const textures = el("div", { class: "textures-objet" });
+  const dessiner = (ident) => {
+    conteneur.replaceChildren(...[
+      ident ? el("img", { src: urlApercuObjet(ident), alt: "objet 3D choisi" }) : el("span", { class: "discret" }, "aucun objet 3D"),
+      fixe ? null : el("button", { onclick: async () => {
+        const choisi = await choisirObjet3d();
+        if (choisi) { changer(choisi); dessiner(choisi); }
+      } }, ident ? "Changer d'objet 3D…" : "Choisir un objet 3D…"),
+      textures].filter(Boolean));
+    textures.replaceChildren();
+    if (ident) blocTextures(ident, textures, ed).catch(() => {});
+  };
   dessiner(valeur);
   return conteneur;
+}
+
+// Textures d'un objet 3D : celles qu'il utilise, celles qui manquent ;
+// « Ajouter la texture… » (son .mtl et ses images, ou un .zip), « Retirer la texture »
+async function blocTextures(ident, zone, ed) {
+  const fiche = await api(`/api/objets3d/${ident}`);
+  const t = fiche.textures || {};
+  const utilisees = t.utilisees || [], manquants = t.manquants || [];
+  const texte = utilisees.length ? `Texture : ${utilisees.join(", ")}`
+    : fiche.ext === "stl" ? "Un STL n'a ni couleur ni texture."
+    : fiche.uv ? "Sans texture : cet objet a ses coordonnées de texture, ajoute son .mtl et ses images (ou un .zip)."
+    : "Sans texture.";
+  const champ = el("input", { type: "file", multiple: true, accept: ".mtl,.bin,.zip,image/*", hidden: true });
+  const ajouter = el("button", { class: "petit", onclick: () => champ.click() }, "Ajouter la texture…");
+  champ.addEventListener("change", async () => {
+    const fichiers = [...champ.files];
+    champ.value = "";
+    if (!fichiers.length) return;
+    try {
+      const nouvelle = await envoyerTextures(ident, fichiers, (p) => { ajouter.textContent = `envoi… ${Math.round(p * 100)} %`; });
+      const reste = nouvelle?.textures?.manquants || [];
+      notifier(reste.length ? `Il manque encore : ${reste.join(", ")}.` : "Texture ajoutée : calcule les nœuds pour la voir.");
+      if (ed) await ed.rafraichirEtats(); else blocTextures(ident, zone, ed);
+    } catch (e) {
+      notifier(e.message, true);
+      ajouter.textContent = "Ajouter la texture…";
+    }
+  });
+  const retirer = (t.fichiers || []).length ? el("button", { class: "petit danger", onclick: async () => {
+    const ok = await dialogue("Retirer la texture ?", `Les fichiers de texture de « ${fiche.nom} » (${t.fichiers.join(", ")}) `
+      + "seront effacés ; l'objet reste.", [{ libelle: "Annuler", valeur: false }, { libelle: "Retirer", valeur: true, danger: true }]);
+    if (!ok) return;
+    try {
+      await api(`/api/objets3d/${ident}/textures`, { methode: "DELETE" });
+      if (ed) await ed.rafraichirEtats(); else blocTextures(ident, zone, ed);
+    } catch (e) { notifier(e.message, true); }
+  } }, "Retirer la texture") : null;
+  zone.replaceChildren(...[
+    el("p", { class: "discret" }, texte),
+    manquants.length ? el("p", { class: "erreur" }, `Manque : ${manquants.join(", ")}`) : null,
+    fiche.ext === "stl" || fiche.ext === "glb" ? null : el("span", { class: "actions" }, ...[ajouter, retirer].filter(Boolean)),
+    champ].filter(Boolean));
 }
 
 function sectionEntrees(ed, id, type) {
@@ -349,8 +400,10 @@ export function resultatsNoeud(ed, id) {
     }
     if (sortie.type === "objet3d") {
       const meta = calques[0]?.meta;
+      const textures = new Set((meta?.textures || []).filter(Boolean)).size;
       section.append(el("p", {}, meta ? `${meta.triangles.toLocaleString("fr-FR")} triangles, `
-        + `${meta.sommets.toLocaleString("fr-FR")} sommets` : "—"));
+        + `${meta.sommets.toLocaleString("fr-FR")} sommets`
+        + (textures ? `, ${textures} texture${textures > 1 ? "s" : ""}` : meta.textures ? ", couleurs" : "") : "—"));
       continue;
     }
     if (sortie.type === "palette") {

@@ -1,13 +1,13 @@
 # img2svg2gcode
 
-Une **toile à nœuds**, dans le navigateur, qui transforme des images et des **objets 3D** (STL, OBJ) en **G-code** pour un traceur à stylos (plotter, AxiDraw, petite CNC…). On y compose librement des filtres G'MIC, la vectorisation, le G-code et des outils d'image Venice, reliés par des flèches, comme sur un tableau Excalidraw.
+Une **toile à nœuds**, dans le navigateur, qui transforme des images et des **objets 3D** (STL, OBJ, glTF, texturés ou non) en **G-code** pour un traceur à stylos (plotter, AxiDraw, petite CNC…). On y compose librement des filtres G'MIC, la vectorisation, le G-code et des outils d'image Venice, reliés par des flèches, comme sur un tableau Excalidraw.
 
 Chaque image a **sa toile** : elle s'ouvre avec la seule image, et l'on y ajoute des **branches**, chacune tirée d'un modèle. Deux modèles reprennent les pipelines d'origine :
 
 - **CMJN** : une gravure tramée en quatre encres (cyan, magenta, jaune, noir) ;
 - **Couleurs** : des aplats d'une **palette de stylos**, trouvée automatiquement ou imposée.
 
-Deux autres dessinent en 3D, au trait : **Traits 3D** (un fichier STL ou OBJ, qui a sa toile lui aussi) et **Relief en traits** (le relief d'une image, en lignes parallèles). Les siens se définissent en sélectionnant des nœuds.
+Trois autres partent de la 3D : **Traits 3D** (un fichier STL, OBJ ou glTF, qui a sa toile lui aussi, dessiné au trait), **Couleurs et traits 3D** (l'image de l'objet, sa texture ou ses couleurs, en aplats d'un stylo chacun, et ses arêtes au trait par-dessus) et **Relief en traits** (le relief d'une image, en lignes parallèles). Les siens se définissent en sélectionnant des nœuds.
 
 ---
 
@@ -32,7 +32,7 @@ Une image transparente (un détourage de Venice…) arrive dans les nœuds de ca
 | Catégorie | Nœuds |
 |---|---|
 | Entrées | **Image** : une image de la bibliothèque, redressée (EXIF), posée sur du blanc si elle est transparente, réduite si elle est grande |
-| 3D | **Objet 3D** (un fichier STL ou OBJ ; voir plus bas), **Relief 3D** (une image en relief, la hauteur selon la luminosité), **3D en traits** (arêtes vives et contours, tranches à densité réglable, fil de fer, ombres en hachures ; traits cachés retirés et donnés à part ; fenêtre « Orienter… ») |
+| 3D | **Objet 3D** (un fichier STL, OBJ ou glTF, et ses textures ; voir plus bas), **Relief 3D** (une image en relief, la hauteur selon la luminosité), **3D en traits** (arêtes vives et contours, tranches à densité réglable, fil de fer, ombres en hachures ; traits cachés retirés et donnés à part ; fenêtre « Orienter… »), **Image d'un objet 3D** (l'objet vu sous un angle, avec sa texture ou ses couleurs, éclairé ou non ; sa profondeur et son masque) |
 | Séparation | **Séparation CMJN** (+ normalisation locale), **Niveaux** (découpage par intensité), **Déformation et tramage**, **Séparation en couleurs** (palette k-means ou imposée), **Palette** (des couleurs nommées par leur stylo, à la main ou tirées d'une image ; voir plus haut), **Normalisation par couleur**, **Colorisation par taches** (un dessin au trait colorié à partir de quelques taches, une zone par couleur ; voir plus haut) |
 | Calques | **Choisir des calques**, **Fusionner des calques** (regrouper des couleurs en moins de stylos), **Agrandir (sans IA)** (bords lisses, gratuit), **Recaler sur une image** (même scène, autre cadrage : échelle et décalage trouvés par les bords, recadrée au cadre de la référence), **Arrière-plan d'un détourage** (l'original sans le sujet détouré par Venice, blanc à sa place, et le masque du sujet), **Seuil** (noir et blanc pur, avant la vectorisation d'un dessin au trait), **Retouche à la main** (une gomme passée dans une fenêtre, à la souris ou au doigt : ce qui est effacé devient du papier ; voir plus haut), **Détourage par marques** (le sujet détouré à partir de quelques traits « garder » et « enlever », gratuit ; voir plus haut) |
 | Tracé | **Vectorisation** (AutoTrace, lignes médianes : précision, lissage, angles, lignes droites), **Contours** (Potrace, bord des zones noires), **Remplissage** (lignes, hachures, courbes de niveau ou lignes de pente dans les zones, selon la luminosité), **Taille du dessin** (une taille pour le G-code et le Remplissage), **G-code** (taille du dessin, nettoyage, parcours optimisé, place sur la feuille : G-code « prêt » pour le traceur), **Rendu du G-code** (aperçu de chaque encre et superposition ; couleur et largeur du trait réglables pour chaque G-code reçu ; dessin SVG en mm, un calque par G-code) |
@@ -123,7 +123,7 @@ Les réglages, les entrées (et leur ordre) et les résultats du nœud sélectio
 
 ### Objets 3D en traits
 
-Un fichier **STL** (binaire ou ASCII) ou **OBJ** se dépose sur l'accueil comme une image (64 Mo et 2 millions de triangles au plus) : il rejoint les **objets 3D**, communs à toutes les toiles, et sa **toile** s'ouvre, partie de son nœud **Objet 3D** (protégé comme le nœud Image ; renommer la toile renomme l'objet). Ses sommets sont soudés, et l'axe choisi monte (Z pour la CAO et les STL, souvent Y pour les OBJ). **Relief 3D** fait d'une image une grille de points dont la hauteur suit la luminosité. Les deux s'enchaînent sur **3D en traits**, qui écrit de vrais segments (pas une image à revectoriser) :
+Un fichier **STL** (binaire ou ASCII), **OBJ**, **GLB** ou **glTF** se dépose sur l'accueil comme une image (256 Mo par envoi et 2 millions de triangles au plus) : il rejoint les **objets 3D**, communs à toutes les toiles, et sa **toile** s'ouvre, partie de son nœud **Objet 3D** (protégé comme le nœud Image ; renommer la toile renomme l'objet). Ses sommets sont soudés, et l'axe choisi monte (Z pour la CAO et les STL, Y pour les OBJ et les glTF). Un objet texturé (un scan, un modèle peint) vient avec ses **textures** : un OBJ avec son `.mtl` et ses images, déposés ensemble ou dans un `.zip` ; un `.gltf` avec son `.bin` et ses images ; un `.glb` les contient. S'il en manque, la page le dit, et le nœud Objet 3D les ajoute ensuite (« Ajouter la texture… » : le `.mtl`, les images ou un `.zip` ; une image seule, sans `.mtl`, habille tout l'objet). Les couleurs des matériaux et celles des sommets (`v x y z r g b`, `COLOR_0`) sont lues aussi ; un glTF compressé (Draco, meshopt) est refusé. **Relief 3D** fait d'une image une grille de points dont la hauteur suit la luminosité. Les deux s'enchaînent sur **3D en traits**, qui écrit de vrais segments (pas une image à revectoriser) :
 
 - **vue** : tourner, incliner, pencher, perspective (angle de champ ; 0 : vue parallèle, comme un dessin technique) ; le cadrage est automatique. La fenêtre **« Orienter… »** montre le fil de fer de l'objet, qu'on fait rouler au doigt ou à la souris dans tous les sens, comme une boule (Maj : dix fois plus fin ; « garder l'objet droit » : tourner de côté et incliner seulement ; deux doigts : pencher, zoomer ; vues toutes faites : face, côté, dessus, trois quarts) ; « Appliquer » écrit la vue dans les réglages (Ctrl+Z la remet) ;
 - **traits** : arêtes vives (angle minimal réglable) et contours, comme un dessin technique ; **tranches** parallèles posées sur la surface, à **densité réglable** (lignes, colonnes, grille, courbes de niveau, ou les trois à la fois ; sur un relief, l'effet « Unknown Pleasures ») ; fil de fer (toutes les arêtes) ; ou contour seul ;
@@ -131,6 +131,17 @@ Un fichier **STL** (binaire ou ASCII) ou **OBJ** se dépose sur l'accueil comme 
 - **traits cachés** retirés, et donnés sur la sortie *traits cachés* (pour un autre stylo, plus clair, ou rien).
 
 Les traits cachés se calculent avec un tampon de profondeur exact (en numpy : l'`object3d` de G'MIC, essayé d'abord, met devant à tort de grands triangles en lame, fréquents dans les fichiers de CAO), puis chaque trait est lu tous les 0,5 px. Les segments bout à bout sont réunis en polylignes, écrites en morceaux d'au moins 1,05 mm : branchée sur l'entrée *taille*, la **Taille du dessin** du G-code donne les millimètres (sans elle, 200 mm de large sont supposés), et le nettoyage du G-code ne perd rien. Si le G-code trace plus petit que prévu (la Taille du dessin branchée sur l'un des deux nœuds seulement) ou que son nettoyage dépasse les morceaux, il prévient : une partie des traits serait perdue. Il en va de même pour le Remplissage. Sur le Raspberry Pi, une pièce de CAO de 600 triangles se dessine en une demi-seconde, un STL de 220 000 triangles (11 Mo) en 6 s, lecture comprise ; un dessin de plus de 400 000 segments est refusé (moins de tranches, ou un autre style).
+
+### Image d'un objet 3D
+
+Le nœud **Image d'un objet 3D** donne l'objet vu sous un angle, en image (elle va dans tout ce qui prend une image : Couleurs, CMJN, Palette, G'MIC, AutoTrace…) :
+
+- **rendu** : couleurs éclairées (la texture, ou la couleur des matériaux, et une lumière réglable, plus une lumière ambiante), couleurs seules (la texture telle quelle, pour un scan qui porte déjà ses ombres), ou gris éclairé (la forme seule, pour un STL) ;
+- la **vue** de 3D en traits, avec la fenêtre « Orienter… », et le même cadrage : avec la même vue, l'image tombe exactement sous les traits (« Orienter… » propose d'appliquer la vue aux deux nœuds du même objet) ;
+- fond blanc, noir ou transparent, bords adoucis (2 × 2 points par pixel, réglable) ;
+- deux sorties de plus : la **profondeur** (le plus proche en blanc : pour un Relief 3D vu de la caméra, ou un filtre) et le **masque** de l'objet.
+
+La texture est lue au point qui tombe sous chaque pixel, la perspective prise en compte, et réduite d'abord si elle est bien plus fine que l'image (une texture de scan de 8192 px sur une image de 2000 px scintillerait). Sur le Raspberry Pi, un scan de 240 000 triangles et deux textures de 4096 px donne une image de 2000 px en 17 s.
 
 ### La bibliothèque d'images
 
@@ -290,7 +301,7 @@ Le module gmic-py officiel est compilé sans OpenMP : chaque filtre n'y utilise 
 ├── moteur/             ← toiles, empreintes, exécution, résultats, bibliothèque, objets 3D (maillages), conversion
 │   ├── noeuds/         ← types de nœuds (sources, séparations, calques, tracé, 3D, G'MIC, Venice)
 │   └── venice/         ← client Venice, catalogue des modèles, garde-fous de dépense
-├── modeles/            ← modèles de branche (CMJN, couleurs, traits 3D, relief)
+├── modeles/            ← modèles de branche (CMJN, couleurs, traits 3D, couleurs et traits 3D, relief)
 ├── img_process.py      ← algorithmes : séparations, G'MIC, AutoTrace, G-code, rendu
 └── tests/              ← tests pytest
 ```
